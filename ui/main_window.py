@@ -1030,8 +1030,12 @@ class MainWindow(QMainWindow):
             )
             movie_shelves = (self._media == "movie" and current_filter in ("all", "planned")
                              and current_page in ("library", "movies", "tv") and not self._search_query)
+            planned_groups = (self._media in ("anime", "tv") and current_filter == "planned"
+                              and current_page in ("library", "movies", "tv") and not self._search_query)
             if movie_shelves:
                 self._populate_movie_shelves(anime_list, include_watched=current_filter == "all")
+            elif planned_groups:
+                self._populate_planned_groups(anime_list)
             elif show_grouped:
                 self._populate_grouped_grid(anime_list)
             elif show_timeline:
@@ -1043,6 +1047,7 @@ class MainWindow(QMainWindow):
                     card.clicked.connect(lambda aid=anime["id"]: self._on_card_clicked(aid))
                     card.new_season_clicked.connect(self._on_card_new_season)
                     card.quick_watched.connect(self._on_card_quick_watched)
+                    card.rated.connect(self._on_card_rated)
                     self._cards[anime["id"]] = card
                     self.grid_layout.addWidget(card, idx // COLS, idx % COLS)
                     self._load_card_image(anime, card)
@@ -1091,6 +1096,7 @@ class MainWindow(QMainWindow):
                 card.clicked.connect(lambda aid=m["id"]: self._on_card_clicked(aid))
                 card.new_season_clicked.connect(self._on_card_new_season)
                 card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
                 self._cards[m["id"]] = card
                 self.grid_layout.addWidget(card, row, i % cols)
                 self._load_card_image(m, card)
@@ -1099,6 +1105,32 @@ class MainWindow(QMainWindow):
             msg = QLabel("Your Watchlist is empty. Add a film you want to see.")
             msg.setObjectName("completedToolbarHint")
             self.grid_layout.addWidget(msg, row, 0, 1, cols)
+
+    def _populate_planned_groups(self, rows: List[Dict]):
+        """Plan to watch / Watchlist by release: Airing now, Out now, Coming
+        soon (nearest first), Date not announced."""
+        from core.plan_groups import group
+        cols = max(self._calc_columns(), 1)
+        row = 0
+        for _key, label, color, items in group(rows):
+            noun = "title" if len(items) == 1 else "titles"
+            hdr = QLabel(f"〡 {label.upper()}  ·  {len(items)} {noun}")
+            hdr.setObjectName("libSectionHeader")
+            hdr.setStyleSheet(f"color:{color};")
+            self.grid_layout.addWidget(hdr, row, 0, 1, cols)
+            row += 1
+            for i, a in enumerate(items):
+                if i and i % cols == 0:
+                    row += 1
+                card = AnimeCard(a, self.db)
+                card.clicked.connect(lambda aid=a["id"]: self._on_card_clicked(aid))
+                card.new_season_clicked.connect(self._on_card_new_season)
+                card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
+                self._cards[a["id"]] = card
+                self.grid_layout.addWidget(card, row, i % cols)
+                self._load_card_image(a, card)
+            row += 1
 
     def _populate_grouped_grid(self, anime_list: List[Dict]):
         """
@@ -1125,6 +1157,9 @@ class MainWindow(QMainWindow):
             members = [a for a in anime_list if a.get("watch_status") == status]
             if not members:
                 continue
+            if status == "planned" and self._media in ("anime", "tv"):
+                from core.plan_groups import group as _plan_group   # same order as Plan to watch
+                members = [r for *_x, rows in _plan_group(members) for r in rows]
             total_members = len(members)
             if status == "completed":
                 # Only the most recently finished row here - the full list
@@ -1150,6 +1185,7 @@ class MainWindow(QMainWindow):
                 card.clicked.connect(lambda aid=anime["id"]: self._on_card_clicked(aid))
                 card.new_season_clicked.connect(self._on_card_new_season)
                 card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
                 self._cards[anime["id"]] = card
                 self.grid_layout.addWidget(card, row_num, col_idx % COLS)
                 self._load_card_image(anime, card)
@@ -1201,6 +1237,7 @@ class MainWindow(QMainWindow):
                 card.clicked.connect(lambda aid=anime["id"]: self._on_card_clicked(aid))
                 card.new_season_clicked.connect(self._on_card_new_season)
                 card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
                 self._cards[anime["id"]] = card
                 self.grid_layout.addWidget(card, row, i % COLS)
                 self._load_card_image(anime, card)
@@ -1568,6 +1605,12 @@ class MainWindow(QMainWindow):
             self.detail_panel.refresh_from_db()
         if self._home_page is not None and self.current_page == "home":
             self._home_page.load()
+
+    def _on_card_rated(self, lib_id: int):
+        """Rated from a library card: keep an open detail panel in step."""
+        dp = getattr(self, "detail_panel", None)
+        if dp is not None and getattr(dp, "_anime", None) and dp._anime.get("id") == lib_id:
+            dp.refresh_from_db()
 
     def _on_home_changed(self, lib_id: int):
         row = self.db.get_anime_by_id(lib_id)

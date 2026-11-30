@@ -111,10 +111,12 @@ class _EpisodeRow(QWidget):
         name.setMinimumWidth(60)
         h.addWidget(name, 1)
 
-        if ep.get("rating"):
-            r = QLabel(f"★ {int(ep['rating'])}")
-            r.setObjectName("tvEpRating")
-            h.addWidget(r)
+        self.stars = None
+        if aired:                                  # one click to rate - no menus
+            from ui.quick_rate import QuickStars
+            self.stars = QuickStars(ep.get("rating"), size=13)
+            self.stars.rated.connect(lambda v: self.rate.emit(n, v))
+            h.addWidget(self.stars)
         if not aired:
             d = ep.get("air_date")
             when = QLabel(("Airs " + _date_label(d)) if d else "Date TBA")
@@ -501,6 +503,10 @@ class TVSection(QWidget):
             row.through.connect(lambda ep, n=n: self._through(n, ep))
             row.rate.connect(lambda ep, v, n=n: self._rate_episode(n, ep, v))
             self.eps.addWidget(row)
+            pr = getattr(self, "_prompt_ep", None)
+            if pr == (n, e["episode_number"]) and row.stars is not None and not e.get("rating"):
+                row.stars.prompt("Rate it?")
+        self._prompt_ep = None
         if not eps:
             self.eps.addWidget(self._muted("Episodes will appear once they're announced."))
 
@@ -523,6 +529,7 @@ class TVSection(QWidget):
 
     def _toggle(self, season: int, ep: int, on: bool):
         self.db.set_tv_episode_watched(self._row["id"], season, ep, on)
+        self._prompt_ep = (season, ep) if on else None      # invite a rating (optional)
         self._after_progress()
 
     def _through(self, season: int, ep: int):
@@ -564,8 +571,15 @@ class TVSection(QWidget):
         self.changed.emit(self._row["id"])
 
     def _rate_episode(self, season: int, ep: int, v):
+        """Rating an aired episode you hadn't ticked also marks it watched."""
         self.db.set_tv_episode_rating(self._row["id"], season, ep, v)
+        if v and not any(e.get("watched") for e in self.db.get_tv_episodes(self._row["id"], season)
+                         if e["episode_number"] == ep):
+            self.db.set_tv_episode_watched(self._row["id"], season, ep, True)
+            self._after_progress()
+            return
         self.reload()
+        self.changed.emit(self._row["id"])
 
     def _rate_season(self, v):
         self.db.set_tv_season_rating(self._row["id"], self._season, v)

@@ -208,3 +208,15 @@ meantime, it doesn't understand movies).
 - [ ] movies: marking one watched still moves it to Watched as before
 - [ ] at start-up: anything you'd already finished that sat in Watching is moved, one toast for all, Undo restores all
 
+
+## 3.3 — AniList pacing, Plan to watch groups, one-click rating, Watch links
+- [ ] AniList: open Raikō, browse normally for a few minutes; the status bar no longer turns red with "Too Many Requests" (when AniList is busy it says "busy — pacing requests" and data arrives a little later)
+- [ ] Plan to watch (anime) / Watchlist (TV): groups Airing now · Out now · Coming soon · Date not announced; Coming soon nearest premiere first
+- [ ] Episode rows (anime and TV): click a star to rate, click the same star to clear; hover shows the word (Good, Great…)
+- [ ] Tick an episode → its stars light up "Rate it?" for a few seconds (ignore it = no rating)
+- [ ] Rate an aired episode you hadn't ticked → it's marked watched too
+- [ ] Overall rating on something in Plan to watch: no more "Cannot Rate Yet" popup
+- [ ] Library card hover (Watching / Completed; watched movies): "Rate" stars on the cover; click to rate the title
+- [ ] Card ✓ (next episode) → the bar turns into "Ep 7?" for a few seconds to rate that episode
+- [ ] Title with a quick link: top of the details shows "▶ Watch Ep 7 · Telegram" when an aired episode is waiting, "Open Telegram" when caught up, "↻ Rewatch…" when finished; nothing up top before it airs; ▾ lists all links when there are several
+- [ ] Home spotlight: titles with a quick link get a "▶ Watch …" button next to the main one

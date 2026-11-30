@@ -119,7 +119,10 @@ class MetadataSync:
 
         now = int(datetime.now().timestamp())
         changed, art_changed = [], []
-        for aid, media in get_metadata_batch(list(by_aid)).items():
+        from core import anilist_gate
+        with anilist_gate.background():                 # yields to what you're doing
+            fetched = get_metadata_batch(list(by_aid))
+        for aid, media in fetched.items():
             old = by_aid[aid]
             new = media_to_row(media)
             updates = {k: v for k, v in new.items() if _norm(v) != _norm(old.get(k))}

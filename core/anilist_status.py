@@ -24,7 +24,16 @@ _PING_QUERY       = "query{Page(page:1,perPage:1){media(sort:TRENDING_DESC){id}}
 
 
 def check_anilist_status() -> tuple[bool, str]:
-    """One-shot check. Returns (is_up, message)."""
+    """One-shot check. Returns (is_up, message). Being asked to slow down
+    (429) means AniList is up and Raikō is pacing itself - not an outage."""
+    from core import anilist_gate
+    if anilist_gate.recently_ok():
+        return True, "AniList API is operating normally."
+    if anilist_gate.busy_for() > 0:
+        return True, f"AniList is busy — Raikō is pacing its requests (about {int(anilist_gate.busy_for())} s)."
+    with anilist_gate.background():
+        if not anilist_gate.acquire():
+            return True, "AniList is busy — Raikō is pacing its requests."
     try:
         resp = requests.post(
             ANILIST_URL,
@@ -34,9 +43,12 @@ def check_anilist_status() -> tuple[bool, str]:
         )
     except requests.RequestException as e:
         return False, f"Couldn't reach AniList ({e.__class__.__name__})."
+    anilist_gate.report(resp.status_code, resp.headers)
 
     if resp.status_code == 200:
         return True, "AniList API is operating normally."
+    if resp.status_code == 429:
+        return True, "AniList is busy — Raikō is pacing its requests."
 
     message = None
     try:

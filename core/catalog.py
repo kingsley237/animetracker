@@ -193,7 +193,9 @@ def refresh_anime(pages: int = 40, delay: float = 3.0) -> int:
     for p in range(1, pages + 1):
         page = []
         for attempt in range(3):               # AniList throttles bursts: wait and retry
-            data = _post(_ANIME_Q, {"page": p}, timeout=20)
+            from core import anilist_gate
+            with anilist_gate.background():
+                data = _post(_ANIME_Q, {"page": p}, timeout=20)
             page = ((data or {}).get("Page") or {}).get("media") or []
             if page:
                 break

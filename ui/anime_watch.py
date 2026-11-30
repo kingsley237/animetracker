@@ -61,11 +61,12 @@ class _EpRow(QWidget):
         name = QLabel(f"Episode {display}")
         name.setObjectName("tvEpName" if aired else "tvEpNameDim")
         h.addWidget(name, 1)
-        if rating:
-            r = QLabel(f"★ {int(rating)}")
-            r.setObjectName("tvEpRating")
-            r.setToolTip(_LABELS.get(int(rating), ""))
-            h.addWidget(r)
+        self.stars = None
+        if aired:                                  # one click to rate - no menus
+            from ui.quick_rate import QuickStars
+            self.stars = QuickStars(rating, size=13)
+            self.stars.rated.connect(lambda v: self.rate.emit(n, v))
+            h.addWidget(self.stars)
         if not aired:
             when = QLabel(("Airs " + _when(airs_at)) if airs_at else "Not aired yet")
             when.setObjectName("animeEpAirs" if airs_at else "tvEpDate")
@@ -85,6 +86,15 @@ class _EpRow(QWidget):
             rm.addSeparator()
             rm.addAction("Clear rating", lambda: self.rate.emit(self.n, None))
         m.exec(e.globalPos())
+
+
+def _prompt_row(layout, n: int):
+    """Light up episode n's stars ("Rate it?") after it was marked watched."""
+    for i in range(layout.count()):
+        w = layout.itemAt(i).widget()
+        if isinstance(w, _EpRow) and w.n == n and w.stars is not None and not w.rating:
+            w.stars.prompt("Rate it?")
+            return
 
 
 class AnimeWatchSection(QWidget):
@@ -350,6 +360,9 @@ class AnimeWatchSection(QWidget):
             row.through.connect(self._through)
             row.rate.connect(self._rate)
             self.eps.addWidget(row)
+        if getattr(self, "_prompt_n", None):
+            _prompt_row(self.eps, self._prompt_n)
+            self._prompt_n = None
 
     def _pick(self, b: int):
         self._block = b
@@ -371,6 +384,7 @@ class AnimeWatchSection(QWidget):
         self.db.set_episode_watched(self._row["id"], n, on)
         if not on:
             self.db.set_rating(self._row["id"], n, 0.0, "")
+        self._prompt_n = n if on else None       # invite a rating (optional)
         self._after()
 
     def _through(self, n: int):
@@ -391,7 +405,13 @@ class AnimeWatchSection(QWidget):
         self._after()
 
     def _rate(self, n: int, v):
+        """Rating an aired episode you hadn't ticked also marks it watched."""
         from ui.detail_panel import RATING_LABELS
         self.db.set_rating(self._row["id"], n, float(v or 0), RATING_LABELS.get(int(v or 0), ""))
+        if v and not any(e.get("watched") for e in self.db.get_episodes(self._row["id"])
+                         if e["episode_num"] == n):
+            self.db.set_episode_watched(self._row["id"], n, True)
+            self._after()
+            return
         self._render()
         self.changed.emit(self._row["id"])
