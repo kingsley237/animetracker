@@ -21,37 +21,31 @@ import os
 from datetime import date, datetime
 from typing import Dict, List, Optional, Tuple
 
-EVENTS: List[Dict] = [
-    {"id": "christmas", "name": "Christmas", "category": "holidays", "emoji": "🎄", "anim": "❄️",
-     "start": (12, 20), "end": (12, 26), "variants": ["xmas_snow", "xmas_cozy", "xmas_candy", "xmas_golden"],
-     "greeting": "Merry Christmas", "line": "Raikō dressed up for Christmas.",
-     "tagline": "Cosy classics and festive favourites for the holidays."},
-    {"id": "new_year", "name": "New Year", "category": "holidays", "emoji": "🎆", "anim": "🎉",
-     "start": (12, 31), "end": (1, 2), "variants": ["ny_midnight", "ny_sunrise"],
-     "greeting": "Happy New Year", "line": "Raikō is ready to ring in the new year.",
-     "tagline": "Feel-good films to welcome the new year."},
-    {"id": "halloween", "name": "Halloween", "category": "holidays", "emoji": "🎃", "anim": "🎃",
-     "start": (10, 25), "end": (10, 31), "variants": ["hw_haunted", "hw_pumpkin", "hw_yokai"],
-     "greeting": "Happy Halloween", "line": "Raikō dressed up for Halloween.",
-     "tagline": "Spooky picks, from cosy chills to proper scares."},
-]
-# Anime-world: the first week of each anime season (decorations + this season's most anticipated)
-_SEASON_EXTRA = {"ambient": {"kind": "stars", "density": 0.35, "colors": ["#fff3c4", "#c7bfff"]},
-                 "ornaments": [{"anchor": "logo", "kind": "sparkles"}]}
-for _sid, _name, _m, _d in (("season_winter", "Winter", 1, 3), ("season_spring", "Spring", 4, 1),
-                            ("season_summer", "Summer", 7, 1), ("season_fall", "Fall", 10, 1)):
-    EVENTS.append({"id": _sid, "name": f"{_name} Season Premiere Week", "category": "anime", "emoji": "✨",
-                   "anim": "🎉", "start": (_m, _d), "end": (_m, _d + 6), "variants": [], "extra": _SEASON_EXTRA,
-                   "greeting": f"A new {_name.lower()} season", "line": "Premiere week — the most anticipated anime are "
-                                                                         "arriving.",
-                   "tagline": "The new anime everyone is waiting for."})
-BY_ID = {e["id"]: e for e in EVENTS}
+# Events are data (resources/events.json, validated by core.event_catalog) -
+# holidays, seasons, anime-world and film & TV events; nothing is hardcoded here.
+EVENTS: List[Dict] = []
+CATEGORY_LABELS: Dict[str, str] = {}
+
+
+def reload():
+    """(Re)build EVENTS from the catalog (bundled, or a newer downloaded one)."""
+    from core.event_catalog import load
+    evs, labels = load()
+    EVENTS[:] = evs
+    CATEGORY_LABELS.clear()
+    CATEGORY_LABELS.update(labels)
+    BY_ID.clear()
+    BY_ID.update({e["id"]: e for e in EVENTS})
+
+
+BY_ID: Dict[str, Dict] = {}
+
 # settings-only rows for the live anime events (no fixed dates)
 LIVE = [{"id": "anime_premiere", "name": "Big premiere days", "emoji": "🎬", "variants": [],
          "about": "When a highly anticipated show (or one on your list) airs its first episode"},
         {"id": "anime_farewell", "name": "Farewells", "emoji": "🌸", "variants": [],
          "about": "When a beloved series (or one you watch) airs its final episode"}]
-CATEGORIES = {"holidays": "Holidays", "seasons": "Seasons", "anime": "Anime events", "milestones": "Milestones"}
+CATEGORIES = CATEGORY_LABELS
 INTENSITIES = {"auto": "Automatic (recommended)", "full": "Full theme", "decorations": "Decorations only",
                "off": "Off"}
 
@@ -67,6 +61,10 @@ def today() -> date:
 
 
 def _in_window(ev: Dict, d: date) -> bool:
+    if "when" in ev:
+        from core.event_catalog import window
+        w = window(ev, d)
+        return bool(w) and w[0] <= d <= w[1]
     s, e = ev["start"], ev["end"]
     md = (d.month, d.day)
     if s <= e:
@@ -77,6 +75,10 @@ def _in_window(ev: Dict, d: date) -> bool:
 def window_dates(ev: Dict, d: Optional[date] = None) -> Tuple[date, date]:
     """The event's next (or current) start and end dates."""
     d = d or today()
+    if "when" in ev:
+        from core.event_catalog import window
+        w = window(ev, d)
+        return w if w else (date(9999, 1, 1), date(9999, 1, 1))
     s, e = ev["start"], ev["end"]
     y = d.year
     if s > e and (d.month, d.day) <= e:            # in the January part of a wrapping window
@@ -164,8 +166,21 @@ def active(d: Optional[date] = None) -> Optional[Dict]:
 def upcoming(d: Optional[date] = None, limit: int = 6) -> List[Tuple[Dict, date, date]]:
     d = d or today()
     out = [(ev, *window_dates(ev, d)) for ev in EVENTS]
+    out = [x for x in out if x[1].year < 9999]
     out.sort(key=lambda x: x[1])
     return out[:limit]
+
+
+def by_category(d: Optional[date] = None) -> List[Tuple[str, str, List[Tuple[Dict, date, date]]]]:
+    """Every event, grouped (Holidays, Seasons, Anime world, Film & TV), soonest first."""
+    d = d or today()
+    out = []
+    for cat, label in CATEGORY_LABELS.items():
+        rows = [(ev, *window_dates(ev, d)) for ev in EVENTS if ev["category"] == cat]
+        rows.sort(key=lambda x: x[1])
+        if rows:
+            out.append((cat, label, rows))
+    return out
 
 
 # ── settings ──────────────────────────────────────────────────────────────────
@@ -182,8 +197,10 @@ def setting(ev_id: str) -> str:
         ev_id = "anime_premiere"
     elif ev_id.startswith("farewell-"):
         ev_id = "anime_farewell"
-    v = str(_st().value(f"event_intensity/{ev_id}", "auto") or "auto")
-    return v if v in INTENSITIES else "auto"
+    ev = BY_ID.get(ev_id)
+    default = "off" if ev and ev.get("default") == "off" else "auto"   # opt-in events start off
+    v = str(_st().value(f"event_intensity/{ev_id}", default) or default)
+    return v if v in INTENSITIES else default
 
 
 def set_setting(ev_id: str, v: str):
@@ -280,3 +297,6 @@ def show_theme(ev: Dict, user_theme):
     acc = readable_accent(ev.get("color") or "#8b7bff")
     return Theme(f"show-{ev['id']}", ev["name"], {"violet": acc, "gold": acc}, dark=True,
                  extra={**(ev.get("extra") or {}), "event": ev["id"], "event_level": "full"})
+
+
+reload()

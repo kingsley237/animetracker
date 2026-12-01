@@ -74,9 +74,17 @@ def test_card_rating_and_episode_invite(qapp, db):
     from ui.anime_card import AnimeCard
     aid = add_anime(db, "Card", "watching", total_episodes=3)
     card = AnimeCard(db.get_anime_by_id(aid), db)
-    assert card._ratable()
-    card._on_pill_rated(6)
-    assert db.get_overall_rating(aid) == 6
+    assert not card._ratable()                                   # not finished yet: rate episodes, not the show
+    airing = AnimeCard(db.get_anime_by_id(add_anime(db, "Airing", "completed", status="RELEASING")), db)
+    assert not airing._ratable()                                 # still airing: no overall rating yet
+    done = add_anime(db, "Done", "completed", total_episodes=2)
+    dcard = AnimeCard(db.get_anime_by_id(done), db)
+    assert dcard._ratable()
+    dcard._refresh_rate_badge()
+    assert not dcard.rate_badge.isHidden()                       # finished, unrated: ☆ Rate reminder
+    dcard._on_pill_rated(6)
+    assert db.get_overall_rating(done) == 6 and dcard.rate_badge.isHidden()
+    db.set_rating(aid, 0, 6.0, "")
     card._do_quick()                                             # ✓ next episode from the card
     assert card._rate_ep == ("anime", 1) and "Ep 1" in card.rate_pill.caption.text()
     card._on_pill_rated(4)                                       # rates that episode, not the show
@@ -84,8 +92,8 @@ def test_card_rating_and_episode_invite(qapp, db):
     assert db.get_overall_rating(aid) == 6 and card._rate_ep is None
     planned = AnimeCard(db.get_anime_by_id(add_anime(db, "Later", "planned")), db)
     assert not planned._ratable()
-    card.deleteLater()
-    planned.deleteLater()
+    for w in (card, planned, airing, dcard):
+        w.deleteLater()
     pump(20)
 
 

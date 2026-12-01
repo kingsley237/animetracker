@@ -220,3 +220,9 @@ meantime, it doesn't understand movies).
 - [ ] Card ✓ (next episode) → the bar turns into "Ep 7?" for a few seconds to rate that episode
 - [ ] Title with a quick link: top of the details shows "▶ Watch Ep 7 · Telegram" when an aired episode is waiting, "Open Telegram" when caught up, "↻ Rewatch…" when finished; nothing up top before it airs; ▾ lists all links when there are several
 - [ ] Home spotlight: titles with a quick link get a "▶ Watch …" button next to the main one
+- [ ] Settings opens instantly, with no flash of small windows; Appearance scrolls smoothly
+- [ ] Library left open: CPU stays low (Task Manager)
+- [ ] Card: hovering an airing show shows NO overall rating; a finished show / watched movie does; finished + unrated cards show "☆ Rate"
+- [ ] Finish a title → "How was it?" popup (Later skips); next day, a reminder toast if recent finishes are unrated
+- [ ] Settings → Appearance → Event themes: every event, grouped (Holidays, Seasons, Anime world, Film & TV); Lunar New Year off unless switched on
+- [ ] Previews: `--date 2027-07-22` (One Piece Day + Comic-Con), `--date 2027-12-18` (Jump Festa), `--date 2027-02-13` (Valentine's)

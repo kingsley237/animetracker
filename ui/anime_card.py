@@ -487,6 +487,18 @@ class AnimeCard(QFrame):
     # ── Data update ───────────────────────────────────────────────────────────
 
     def update_data(self, anime: Dict[str, Any]):
+        self._anime = anime
+        if hasattr(self, "rate_pill"):
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._refresh_rate_badge_safe)
+        self._update_data(anime)
+
+    def _refresh_rate_badge_safe(self):
+        from PyQt6 import sip
+        if not sip.isdeleted(self):
+            self._refresh_rate_badge()
+
+    def _update_data(self, anime: Dict[str, Any]):
         self._anime      = anime
 
         watched    = self.db.get_watched_count(anime["id"]) if anime["id"] > 0 else 0
@@ -991,11 +1003,18 @@ class AnimeCard(QFrame):
         prefix = getattr(self, "_cd_prefix", "")
         if prefix and secs > 0:
             text = f"{prefix}in {text}"
+        # Only touch the widgets when something changed: restyling every card
+        # every second kept the library busy even when nothing moved.
+        if (text, color) == getattr(self, "_cd_last", None):
+            return
+        same_color = getattr(self, "_cd_last", (None, None))[1] == color
+        self._cd_last = (text, color)
         self.countdown_label.setText(text)
-        self.countdown_label.setStyleSheet(
-            f"font-size:10px;font-weight:600;color:{color};"
-            "background:transparent;"
-        )
+        if not same_color:
+            self.countdown_label.setStyleSheet(
+                f"font-size:10px;font-weight:600;color:{color};"
+                "background:transparent;"
+            )
         self._info_w.adjustSize()
         self._info_w.move(0, self.CARD_HEIGHT - self._info_w.height())
 
@@ -1034,14 +1053,27 @@ class AnimeCard(QFrame):
     # ── rating from the card ─────────────────────────────────────────────────
 
     def _ratable(self) -> bool:
-        a = self._anime
-        if a.get("id", 0) <= 0:
-            return False
-        media = a.get("media_type") or "anime"
-        ws = a.get("watch_status")
-        if media == "movie":
-            return ws == "completed"
-        return ws in ("watching", "completed")
+        """The title itself is rated once it's over (ended and finished, or a
+        watched movie). While a show airs, you rate its episodes."""
+        from ui.rate_prompt import can_rate_title
+        return can_rate_title(self.db, self._anime)
+
+    def _refresh_rate_badge(self):
+        """Finished but not rated yet: a small ☆ Rate reminder on the card."""
+        lbl = getattr(self, "rate_badge", None)
+        if lbl is None:
+            from PyQt6.QtWidgets import QLabel
+            lbl = self.rate_badge = QLabel("☆ Rate", self)
+            lbl.setStyleSheet("color:#0b0d12;background:#fbbf24;border-radius:8px;padding:2px 8px;"
+                              "font-size:10px;font-weight:800;")
+            lbl.setToolTip("You finished it — hover the card to rate it")
+            lbl.adjustSize()
+            lbl.move(self.CARD_WIDTH - lbl.width() - 10, 12)
+        show = (self._anime.get("watch_status") == "completed" and self._ratable()
+                and not self.db.get_overall_rating(self.anime_id))
+        lbl.setVisible(show)
+        if show:
+            lbl.raise_()
 
     def _place_pill(self):
         self.rate_pill.adjustSize()
@@ -1095,6 +1127,7 @@ class AnimeCard(QFrame):
             self.db.set_rating(self.anime_id, 0, float(v or 0), LABELS.get(int(v or 0), ""))
             self.rate_pill.set_caption("Yours" if v else "Rate")
             self._place_pill()
+            self._refresh_rate_badge()
             Toast.show(self.window(), (f"Rated {name}: {LABELS[v]} ({v}/6)." if v else
                                        f"Rating removed from {name}."), kind="success" if v else "info")
         self.rated.emit(self.anime_id)

@@ -49,7 +49,7 @@ def subtitle(ev: Dict, year: int) -> str:
         return f"Happy {year + 1 if _month() == 12 else year}"
     if eid.startswith("season_"):
         return f"{eid.split('_')[1].title()} {year} season"
-    return ev.get("name", "")
+    return ev.get("greeting") or ev.get("name", "")
 
 
 def _month() -> int:
@@ -66,6 +66,8 @@ def palette(ev: Dict) -> Tuple[str, str, str, str]:
         light = rgb_hex(*oklab_to_rgb(min(0.95, L + 0.18), a * 0.6, b * 0.6))
         deep = rgb_hex(*oklab_to_rgb(max(0.45, L - 0.12), a * 1.1, b * 1.1))
         return c, light, deep, "#ffffff"
+    if len(ev.get("palette") or []) >= 4:              # from the events catalog
+        return tuple(ev["palette"][:4])
     return PALETTES.get(ev["id"], ("#8b7bff", "#fbbf24", "#38bdf8", "#ffffff"))
 
 
