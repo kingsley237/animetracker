@@ -71,12 +71,14 @@ class SettingsDialog(QDialog):
         header.addWidget(close)
         body_lay.addLayout(header)
 
+        # Pages are built the first time they're opened: styling every widget
+        # of all five pages up front made Settings take seconds to appear.
         self.stack = QStackedWidget()
-        self.stack.addWidget(self._page_account())
-        self.stack.addWidget(self._page_appearance())
-        self.stack.addWidget(self._page_preferences())
-        self.stack.addWidget(self._page_data())
-        self.stack.addWidget(self._page_about())
+        self._builders = [self._page_account, self._page_appearance, self._page_preferences,
+                          self._page_data, self._page_about]
+        self._built = [False] * len(self._builders)
+        for _ in self._builders:
+            self.stack.addWidget(QWidget())
         body_lay.addWidget(self.stack)
 
         root.addWidget(body, stretch=1)
@@ -122,6 +124,13 @@ class SettingsDialog(QDialog):
     def _select_page(self, key: str):
         order = ["account", "appearance", "preferences", "data", "about"]
         idx = order.index(key) if key in order else 0
+        if not self._built[idx]:
+            self._built[idx] = True
+            placeholder = self.stack.widget(idx)
+            page = self._builders[idx]()
+            self.stack.insertWidget(idx, page)
+            self.stack.removeWidget(placeholder)
+            placeholder.deleteLater()
         self.stack.setCurrentIndex(idx)
         for pid, btn in self._nav_buttons.items():
             btn.setProperty("active", "true" if pid == key else "false")
@@ -451,8 +460,19 @@ class SettingsDialog(QDialog):
 
         cache, cl = self._card("Image cache")
         row = QHBoxLayout()
-        self.cache_lbl = QLabel(f"{cache_size_mb()} MB stored locally")
+        self.cache_lbl = QLabel("Measuring…")
         self.cache_lbl.setObjectName("settingsValueText")
+        # Summing thousands of cached images took over a second; do it off the
+        # UI thread so Settings opens instantly.
+        from workers.workers import Worker as _W
+        _w = _W(cache_size_mb)
+
+        def _show_size(mb, lbl=self.cache_lbl):
+            from PyQt6 import sip
+            if not sip.isdeleted(lbl):
+                lbl.setText(f"{mb} MB stored locally")
+        _w.signals.result.connect(_show_size)
+        run_worker(_w)
         row.addWidget(self.cache_lbl)
         row.addStretch()
 

@@ -713,6 +713,10 @@ class AniListAuth(QObject):
 
         try:
 
+            from core import anilist_gate
+
+            anilist_gate.acquire()
+
             resp = requests.post(
 
                 GRAPHQL_URL,
@@ -730,6 +734,8 @@ class AniListAuth(QObject):
                 timeout=10,
 
             )
+
+            anilist_gate.report(resp.status_code, resp.headers)
 
             resp.raise_for_status()
 
@@ -791,6 +797,10 @@ class AniListAuth(QObject):
 
             try:
 
+                from core import anilist_gate
+
+                anilist_gate.acquire()
+
                 resp = requests.post(
 
                     GRAPHQL_URL,
@@ -814,6 +824,8 @@ class AniListAuth(QObject):
                     timeout=15,
 
                 )
+
+                anilist_gate.report(resp.status_code, resp.headers)
 
                 resp.raise_for_status()
 

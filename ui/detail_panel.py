@@ -188,6 +188,12 @@ class DetailPanel(QWidget):
         self.status_switch = StatusSwitcher()
         self.status_switch.requested.connect(self._switch_status)
         self._lay.addWidget(self.status_switch)
+        # Quick links up top: "▶ Watch Ep 7 · Telegram" (not buried at the bottom)
+        from ui.watch_now import WatchNow
+        self.watch_now = WatchNow(self.db)
+        self._lay.addWidget(self.watch_now)
+        for sig in (self.episode_changed, self.movie_changed, self.links_changed, self.watch_status_changed):
+            sig.connect(self.watch_now.refresh)
 
         # Progress info — last watched + next airing (clear, separate lines)
         self.progress_info_lbl = QLabel()
@@ -394,6 +400,7 @@ class DetailPanel(QWidget):
         aid = anime["id"]
         self._refresh_hall()
         self._refresh_status()
+        self.watch_now.load(anime)
 
         self.title_lbl.setText(anime.get("romaji_title", ""))
         eng = anime.get("english_title", "")
@@ -1483,14 +1490,12 @@ class _RatingWidget(QWidget):
         if anime:
             api_s = (anime.get("status") or "").upper()
             ws    = anime.get("watch_status","")
-            if api_s == "NOT_YET_RELEASED" or ws == "planned":
-                from PyQt6.QtWidgets import QMessageBox
-                QMessageBox.information(
-                    self, "Cannot Rate Yet",
-                    "You can only rate anime you have started watching."
-                )
+            if api_s == "NOT_YET_RELEASED":
+                # nothing to judge yet - say so quietly, no popup
+                self.avg_lbl.setText("You can rate it once it has aired.")
                 self._render(self._cur)
                 return
+            _ = ws                                   # rating something on your list is fine
         # Toggle off: clicking same star again removes rating
         if val == int(self._cur):
             self._cur = 0.0

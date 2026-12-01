@@ -14,8 +14,8 @@ def test_windows_and_new_year_wrap():
     ny = events.BY_ID["new_year"]
     assert events.season_key(ny, date(2027, 1, 1)) == events.season_key(ny, date(2026, 12, 31)) == "new_year-2026"
     up = events.upcoming(date(2026, 11, 27), limit=10)
-    assert [e["id"] for e, *_ in up][:3] == ["christmas", "new_year", "season_winter"]
-    assert {e["id"] for e, *_ in up} >= {"halloween", "season_spring", "season_summer", "season_fall"}
+    assert [e["id"] for e, *_ in up][:3] == ["jump_festa", "christmas", "new_year"]
+    assert {e["id"] for e, *_ in events.upcoming(date(2026, 11, 27), limit=50)} >= {"halloween", "season_spring", "season_summer", "season_fall", "oscars", "anime_expo"}
 
 
 def test_intensity_respects_an_explicit_theme(monkeypatch):
@@ -245,3 +245,31 @@ def test_moments_once_each(qapp, db):
     m2.close_moment()
     win.deleteLater()
     pump(20)
+
+
+def test_catalog_is_data_validated_and_ruled(tmp_path, monkeypatch):
+    from datetime import date
+    from core import event_catalog as cat, events
+    ev = events.BY_ID["comic_con"]                               # 4th Thursday of July
+    assert cat.occurrence(ev, 2027) == (date(2027, 7, 22), date(2027, 7, 25))
+    assert events.setting("lunar_new_year") == "off"              # cultural / religious: opt-in
+    assert events.setting("valentines") == "auto"
+    bad = {"version": 99, "events": [
+        {"id": "ok_one", "name": "Fine", "category": "anime", "when": {"fixed": [5, 5]},
+         "look": {"ambient": "stars", "colors": ["#ffffff", "javascript:alert(1)"]}},
+        {"id": "BAD ID", "category": "anime", "when": {"fixed": [1, 1]}},
+        {"id": "no_date", "category": "anime", "when": {"fixed": [2, 31]}},
+        {"id": "weird", "category": "nope", "when": {"fixed": [1, 1]}},
+        {"id": "evil_fx", "category": "anime", "when": {"fixed": [3, 3]}, "look": {"ambient": "exec"},
+         "variants": ["not_a_theme"]}]}
+    import json
+    p = tmp_path / "events.json"
+    p.write_text(json.dumps(bad), encoding="utf-8")
+    monkeypatch.setattr(cat, "CACHE", p)
+    evs, _labels = cat.load()
+    ids = {e["id"] for e in evs}
+    assert "ok_one" in ids and "evil_fx" in ids and not ({"BAD ID", "no_date", "weird"} & ids)
+    ok = next(e for e in evs if e["id"] == "ok_one")
+    assert ok["extra"]["ambient"]["colors"] == ["#ffffff"]        # only real colours survive
+    fx = next(e for e in evs if e["id"] == "evil_fx")
+    assert "extra" not in fx and fx["variants"] == []             # unknown effects / themes dropped

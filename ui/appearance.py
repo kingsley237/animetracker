@@ -70,14 +70,42 @@ class ThemeCard(QWidget):
         if e.button() == Qt.MouseButton.LeftButton:
             self.chosen.emit(self.tid)
 
-    def paintEvent(self, _):
-        p = QPainter(self)
+    def _mini(self):
+        """The miniature, drawn once and reused: repainting ~20 shapes per card
+        on every scroll frame made the Appearance page stutter."""
+        from PyQt6.QtGui import QPixmap
+        dpr = self.devicePixelRatioF() or 1.0
+        key = (dpr,)
+        if getattr(self, "_mini_key", None) == key:
+            return self._mini_px
+        px = QPixmap(int(self.W * dpr), int(self.H * dpr))
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        m = self.m
+        self._paint_mini(p)
+        p.end()
+        self._mini_px, self._mini_key = px, key
+        return px
+
+    def _frame(self):
         r = QRectF(1, 1, self.W - 2, self.H - 2)
         rad = 12 * float(self.theme.extra.get("radius", 1.0))
         frame = QPainterPath()
         frame.addRoundedRect(r, rad, rad)
+        return r, frame
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r, frame = self._frame()
+        p.drawPixmap(0, 0, self._mini())
+        self._paint_chrome(p, frame)
+        p.end()
+
+    def _paint_mini(self, p):
+        m = self.m
+        r, frame = self._frame()
         p.save()
         p.setClipPath(frame)
         p.fillRect(r, _c(m, "#0b0d12"))
@@ -121,6 +149,9 @@ class ThemeCard(QWidget):
             p.setBrush(_c(m, accents[i]))
             p.drawRoundedRect(QRectF(cr.left() + 5, cr.bottom() - 9, cw * 0.6, 4), 2, 2)
         p.restore()
+
+    def _paint_chrome(self, p, frame):
+        """Border and caption: cheap, follow hover / current."""
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self.current:
             p.setPen(QPen(_RawColor(ThemeManager.get().hex("#8b7bff")), 2.5))
@@ -143,7 +174,6 @@ class ThemeCard(QWidget):
         p.setPen(_RawColor(ThemeManager.get().hex("#8c93ad")))
         p.drawText(QRectF(2, self.H + 26, self.W - 4, 30), Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
                    self.meta["tagline"])
-        p.end()
 
 
 class AppearancePage(QWidget):
@@ -305,15 +335,27 @@ class AppearancePage(QWidget):
             row.addWidget(back)
             lay.addLayout(row)
         self.event_rows = {}
-        for ev, start, end in events.upcoming(limit=10):
+        rows = []
+        for _cat, label, items in events.by_category():
+            rows.append((None, label, None))
+            rows += items
+        for ev, start, end in rows:
+            if ev is None:                                    # category heading
+                head = QLabel(start.upper())
+                head.setObjectName("statusSwitchHead")
+                head.setContentsMargins(2, 10, 0, 2)
+                lay.addWidget(head)
+                continue
             fr = QFrame()
             fr.setObjectName("eventRow")
             h = QHBoxLayout(fr)
             h.setContentsMargins(12, 8, 12, 8)
             h.setSpacing(10)
             on_now = ev_now is not None and ev_now["id"] == ev["id"]
-            when = (f"{start.strftime('%b')} {start.day} – {end.strftime('%b')} {end.day}"
-                    + ("  ·  on now" if on_now else ""))
+            when = (f"{start.strftime('%b')} {start.day}" + (
+                f" – {end.strftime('%b')} {end.day}" if end != start else "")
+                    + ("  ·  on now" if on_now else "")
+                    + ("  ·  off unless you switch it on" if ev.get("default") == "off" else ""))
             name = QLabel(f"{ev['emoji']}  <b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
             name.setObjectName("settingsValueText")
             h.addWidget(name, 1)
@@ -325,7 +367,6 @@ class AppearancePage(QWidget):
             lvl.currentIndexChanged.connect(lambda _i, ev=ev, c=lvl: self._set_level(ev, c.currentData()))
             h.addWidget(lvl)
             look = QComboBox()
-            look.setVisible(bool(ev["variants"]))
             for vid in ev["variants"]:
                 look.addItem(info(vid)["name"], vid)
             look.setCurrentIndex(max(0, look.findData(events.variant(ev))))
@@ -334,11 +375,13 @@ class AppearancePage(QWidget):
             look.currentIndexChanged.connect(lambda _i, ev=ev, c=look: self._set_look(ev, c.currentData()))
             h.addWidget(look)
             pv = QPushButton("Preview")
-            pv.setVisible(bool(ev["variants"]))
             pv.setObjectName("secondaryBtn")
             pv.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             pv.clicked.connect(lambda _=False, c=look: self.preview_requested.emit(c.currentData(), ""))
             h.addWidget(pv)
+            if not ev["variants"]:          # hide only once parented: never flashes as its own window
+                look.hide()
+                pv.hide()
             lay.addWidget(fr)
             self.event_rows[ev["id"]] = (lvl, look)
         for live in events.LIVE:

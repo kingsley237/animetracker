@@ -139,7 +139,9 @@ class _Spotlight(QWidget, _Img):
         self.btn1.setObjectName("spotPrimary")
         self.btn2 = QPushButton()
         self.btn2.setObjectName("heroSecondary")
-        for b in (self.btn1, self.btn2):
+        self.btn3 = QPushButton()                 # ▶ Watch · <quick link>
+        self.btn3.setObjectName("heroWatch")
+        for b in (self.btn1, self.btn3, self.btn2):
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             b.setMinimumHeight(40)
             row.addWidget(b)
@@ -157,6 +159,7 @@ class _Spotlight(QWidget, _Img):
         lay.addLayout(row)
         self.btn1.clicked.connect(lambda: self._run(1))
         self.btn2.clicked.connect(lambda: self._run(2))
+        self.btn3.clicked.connect(lambda: self._run(3))
         self._auto = QTimer(self)
         self._auto.timeout.connect(self._advance)
         self._auto.start(9000)
@@ -208,7 +211,7 @@ class _Spotlight(QWidget, _Img):
         self.title.setText(sl["title"])
         self.line.setText(sl.get("line") or "")
         self.blurb.setText(sl.get("blurb") or "")
-        for b, key in ((self.btn1, "primary"), (self.btn2, "secondary")):
+        for b, key in ((self.btn1, "primary"), (self.btn2, "secondary"), (self.btn3, "watch")):
             spec = sl.get(key)
             b.setVisible(bool(spec))
             if spec:
@@ -289,7 +292,7 @@ class _Spotlight(QWidget, _Img):
 
     def _run(self, which: int):
         sl = self.slides[self.idx] if self.slides else None
-        spec = sl and sl.get("primary" if which == 1 else "secondary")
+        spec = sl and sl.get({1: "primary", 2: "secondary", 3: "watch"}[which])
         if spec:
             spec[1]()
 
@@ -1134,6 +1137,16 @@ class HomePage(QWidget):
         t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", text or "")).strip()
         return t if len(t) < 190 else t[:185].rsplit(" ", 1)[0] + "…"
 
+    def _with_watch(self, sl: Dict, row: Optional[Dict]) -> Dict:
+        """Add "▶ Watch Ep 7 · Telegram" when the title has quick links and
+        something to watch."""
+        if row and row.get("id", 0) > 0:
+            from ui.watch_now import hero_action
+            act = hero_action(self.db, row)
+            if act:
+                sl["watch"] = act
+        return sl
+
     def _update_slide(self, u: Dict) -> Dict:
         row, kind = u["row"], u["update"]
         sl = {"kind": "update", "key": f"u{u['id']}{kind}", "badge": u["badge"], "media": u["media"],
@@ -1155,23 +1168,25 @@ class HomePage(QWidget):
         else:
             sl.update(line=f"{u['label']}   ·   {u['sub']}" if u.get("sub") else u["label"],
                       primary=("Open details", lambda i=u["id"]: self.open_title.emit(i)))
-        return sl
+        return self._with_watch(sl, row)
 
     def _airing_slide(self, it: Dict) -> Dict:
-        return {"kind": "update", "key": f"a{it['id']}", "badge": "NEXT TO AIR", "media": it["media"],
-                "title": it["title"], "img": _img_url(it["row"], wide=True),
-                "blurb": self._blurb(it["row"].get("description")), "progress": it.get("progress"),
-                "line": it["label"], "line_base": it["label"], "countdown_to": it.get("when"),
-                "badge_color": "#c7cbe0", "item": it,
-                "primary": ("See the episodes", lambda i=it["id"]: self.open_title.emit(i))}
+        return self._with_watch({
+            "kind": "update", "key": f"a{it['id']}", "badge": "NEXT TO AIR", "media": it["media"],
+            "title": it["title"], "img": _img_url(it["row"], wide=True),
+            "blurb": self._blurb(it["row"].get("description")), "progress": it.get("progress"),
+            "line": it["label"], "line_base": it["label"], "countdown_to": it.get("when"),
+            "badge_color": "#c7cbe0", "item": it,
+            "primary": ("See the episodes", lambda i=it["id"]: self.open_title.emit(i))}, it["row"])
 
     def _planned_slide(self, it: Dict) -> Dict:
-        return {"kind": "update", "key": f"p{it['id']}", "badge": "READY WHEN YOU ARE", "media": it["media"],
-                "title": it["title"], "img": _img_url(it["row"], wide=True),
-                "blurb": self._blurb(it["row"].get("description")), "progress": None,
-                "line": f"{it['label']}   ·   {it['sub']}" if it.get("sub") else it["label"],
-                "badge_color": "#c7cbe0", "item": it,
-                "primary": ("Start watching", lambda i=it["id"]: self.open_title.emit(i))}
+        return self._with_watch({
+            "kind": "update", "key": f"p{it['id']}", "badge": "READY WHEN YOU ARE", "media": it["media"],
+            "title": it["title"], "img": _img_url(it["row"], wide=True),
+            "blurb": self._blurb(it["row"].get("description")), "progress": None,
+            "line": f"{it['label']}   ·   {it['sub']}" if it.get("sub") else it["label"],
+            "badge_color": "#c7cbe0", "item": it,
+            "primary": ("Start watching", lambda i=it["id"]: self.open_title.emit(i))}, it["row"])
 
     def _show_slide(self, ev: Dict) -> Dict:
         """Premiere / farewell: the show leads the spotlight, its characters around it."""

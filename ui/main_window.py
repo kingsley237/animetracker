@@ -144,6 +144,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(6000, self._check_anime_event)
         QTimer.singleShot(4000, self._check_milestones)
         QTimer.singleShot(3200, self._sweep_finished)
+        QTimer.singleShot(9000, self._remind_ratings)
+        QTimer.singleShot(20000, self._refresh_event_catalog)
         self._milestone_timer = QTimer(self)
         self._milestone_timer.setSingleShot(True)
         self._milestone_timer.timeout.connect(self._check_milestones)
@@ -1030,8 +1032,12 @@ class MainWindow(QMainWindow):
             )
             movie_shelves = (self._media == "movie" and current_filter in ("all", "planned")
                              and current_page in ("library", "movies", "tv") and not self._search_query)
+            planned_groups = (self._media in ("anime", "tv") and current_filter == "planned"
+                              and current_page in ("library", "movies", "tv") and not self._search_query)
             if movie_shelves:
                 self._populate_movie_shelves(anime_list, include_watched=current_filter == "all")
+            elif planned_groups:
+                self._populate_planned_groups(anime_list)
             elif show_grouped:
                 self._populate_grouped_grid(anime_list)
             elif show_timeline:
@@ -1043,6 +1049,7 @@ class MainWindow(QMainWindow):
                     card.clicked.connect(lambda aid=anime["id"]: self._on_card_clicked(aid))
                     card.new_season_clicked.connect(self._on_card_new_season)
                     card.quick_watched.connect(self._on_card_quick_watched)
+                    card.rated.connect(self._on_card_rated)
                     self._cards[anime["id"]] = card
                     self.grid_layout.addWidget(card, idx // COLS, idx % COLS)
                     self._load_card_image(anime, card)
@@ -1091,6 +1098,7 @@ class MainWindow(QMainWindow):
                 card.clicked.connect(lambda aid=m["id"]: self._on_card_clicked(aid))
                 card.new_season_clicked.connect(self._on_card_new_season)
                 card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
                 self._cards[m["id"]] = card
                 self.grid_layout.addWidget(card, row, i % cols)
                 self._load_card_image(m, card)
@@ -1099,6 +1107,32 @@ class MainWindow(QMainWindow):
             msg = QLabel("Your Watchlist is empty. Add a film you want to see.")
             msg.setObjectName("completedToolbarHint")
             self.grid_layout.addWidget(msg, row, 0, 1, cols)
+
+    def _populate_planned_groups(self, rows: List[Dict]):
+        """Plan to watch / Watchlist by release: Airing now, Out now, Coming
+        soon (nearest first), Date not announced."""
+        from core.plan_groups import group
+        cols = max(self._calc_columns(), 1)
+        row = 0
+        for _key, label, color, items in group(rows):
+            noun = "title" if len(items) == 1 else "titles"
+            hdr = QLabel(f"〡 {label.upper()}  ·  {len(items)} {noun}")
+            hdr.setObjectName("libSectionHeader")
+            hdr.setStyleSheet(f"color:{color};")
+            self.grid_layout.addWidget(hdr, row, 0, 1, cols)
+            row += 1
+            for i, a in enumerate(items):
+                if i and i % cols == 0:
+                    row += 1
+                card = AnimeCard(a, self.db)
+                card.clicked.connect(lambda aid=a["id"]: self._on_card_clicked(aid))
+                card.new_season_clicked.connect(self._on_card_new_season)
+                card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
+                self._cards[a["id"]] = card
+                self.grid_layout.addWidget(card, row, i % cols)
+                self._load_card_image(a, card)
+            row += 1
 
     def _populate_grouped_grid(self, anime_list: List[Dict]):
         """
@@ -1125,6 +1159,9 @@ class MainWindow(QMainWindow):
             members = [a for a in anime_list if a.get("watch_status") == status]
             if not members:
                 continue
+            if status == "planned" and self._media in ("anime", "tv"):
+                from core.plan_groups import group as _plan_group   # same order as Plan to watch
+                members = [r for *_x, rows in _plan_group(members) for r in rows]
             total_members = len(members)
             if status == "completed":
                 # Only the most recently finished row here - the full list
@@ -1150,6 +1187,7 @@ class MainWindow(QMainWindow):
                 card.clicked.connect(lambda aid=anime["id"]: self._on_card_clicked(aid))
                 card.new_season_clicked.connect(self._on_card_new_season)
                 card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
                 self._cards[anime["id"]] = card
                 self.grid_layout.addWidget(card, row_num, col_idx % COLS)
                 self._load_card_image(anime, card)
@@ -1201,6 +1239,7 @@ class MainWindow(QMainWindow):
                 card.clicked.connect(lambda aid=anime["id"]: self._on_card_clicked(aid))
                 card.new_season_clicked.connect(self._on_card_new_season)
                 card.quick_watched.connect(self._on_card_quick_watched)
+                card.rated.connect(self._on_card_rated)
                 self._cards[anime["id"]] = card
                 self.grid_layout.addWidget(card, row, i % COLS)
                 self._load_card_image(anime, card)
@@ -1249,6 +1288,7 @@ class MainWindow(QMainWindow):
             self._load_library()
             return
         self._queue_auto_complete(lib_id)          # TV episodes come through here
+        self._maybe_ask_rating(lib_id)
         row = self.db.get_anime_by_id(lib_id)
         card = self._cards.get(lib_id)
         if not row:
@@ -1569,6 +1609,65 @@ class MainWindow(QMainWindow):
         if self._home_page is not None and self.current_page == "home":
             self._home_page.load()
 
+    _asked_rating: set = set()
+
+    def _maybe_ask_rating(self, lib_id: int):
+        """Just completed something you haven't rated? Ask once: "How was it?"."""
+        if not lib_id or lib_id in self._asked_rating or getattr(self, "_sweeping", False):
+            return
+        import time as _t
+        row = self.db.get_anime_by_id(lib_id) or {}
+        if row.get("watch_status") != "completed" or self.db.get_overall_rating(lib_id):
+            return
+        if _t.time() - (row.get("completed_at") or 0) > 180:
+            return
+        from ui.rate_prompt import ask, can_rate_title
+        if not can_rate_title(self.db, row):
+            return
+        self._asked_rating.add(lib_id)
+        def _ask():
+            from PyQt6 import sip
+            if not sip.isdeleted(self) and self.isVisible():
+                ask(self, self.db, [self.db.get_anime_by_id(lib_id)])
+        QTimer.singleShot(900, _ask)
+
+    def _refresh_event_catalog(self):
+        """Weekly, in the background: a newer events catalog (new events, dates)."""
+        def done(updated):
+            if updated:
+                from core import events
+                events.reload()
+        from workers.workers import Worker, run_worker
+        from core.event_catalog import refresh
+        w = Worker(refresh)
+        w.signals.result.connect(done)
+        run_worker(w)
+
+    def _remind_ratings(self):
+        """At most once a day: finished titles from the last month still unrated."""
+        from datetime import date
+        from core.app_settings import app_settings
+        st = app_settings()
+        today = date.today().isoformat()
+        if str(st.value("rating_reminder_day", "")) == today:
+            return
+        from ui.rate_prompt import ask, unrated_recent
+        rows = unrated_recent(self.db)
+        if not rows:
+            return
+        st.setValue("rating_reminder_day", today)
+        from ui.toast import Toast
+        n = len(rows)
+        Toast.show(self, (f"You finished “{rows[0].get('english_title') or rows[0].get('romaji_title')}” — "
+                          "how was it?") if n == 1 else f"{n} titles you finished are waiting for your rating.",
+                   kind="info", duration=10000, action=("Rate now", lambda: ask(self, self.db, rows)))
+
+    def _on_card_rated(self, lib_id: int):
+        """Rated from a library card: keep an open detail panel in step."""
+        dp = getattr(self, "detail_panel", None)
+        if dp is not None and getattr(dp, "_anime", None) and dp._anime.get("id") == lib_id:
+            dp.refresh_from_db()
+
     def _on_home_changed(self, lib_id: int):
         row = self.db.get_anime_by_id(lib_id)
         card = self._cards.get(lib_id)
@@ -1665,11 +1764,17 @@ class MainWindow(QMainWindow):
         except Exception:
             return
         if moved:
-            self._after_auto_complete(moved)
+            self._sweeping = True            # many at once: the daily reminder asks, not a popup each
+            try:
+                self._after_auto_complete(moved)
+            finally:
+                self._sweeping = False
 
     def _on_watch_status_changed(self, anime_id: int, new_status: str):
         """Remove or update cards when watch status no longer matches the active view."""
         self._update_stats_strip()
+        if new_status == "completed":
+            self._maybe_ask_rating(anime_id)
 
         if (
             self.current_page in ("library", "movies", "tv")
@@ -2035,6 +2140,7 @@ class MainWindow(QMainWindow):
 
     def _setup_timers(self):
         self._countdown_timer.timeout.connect(self._tick)
+        self._countdown_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)   # second precision is plenty
         self._countdown_timer.start(1000)
 
         # Airing refresh every 10 min
@@ -2101,8 +2207,10 @@ class MainWindow(QMainWindow):
         from datetime import datetime as _dt, timezone as _tz
         now = int(_dt.now(_tz.utc).timestamp())
         due_ids: List[int] = []
+        visible = self.isVisible() and not self.isMinimized() and self.grid_container.isVisible()
         for anime_id, card in self._cards.items():
-            card.tick_countdown()
+            if visible:
+                card.tick_countdown()                 # nothing to redraw when it can't be seen
             next_at = card._next_ep_at
             if next_at and next_at <= now:
                 last = self._pending_ep_refresh.get(anime_id, 0.0)

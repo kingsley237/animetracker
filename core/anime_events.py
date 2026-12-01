@@ -38,10 +38,12 @@ def _day_bounds(day: Optional[datetime] = None):
 
 
 def _schedule(a: int, b: int) -> List[Dict]:
+    from core import anilist_gate
     from core.api import _post
     out: List[Dict] = []
     for page in range(1, 6):
-        data = _post(_Q, {"a": a, "b": b, "p": page}, timeout=20)
+        with anilist_gate.background():
+            data = _post(_Q, {"a": a, "b": b, "p": page}, timeout=20)
         if not data:
             break
         pg = data.get("Page") or {}

@@ -87,9 +87,29 @@ MEDIA_FIELDS_SLIM = """
 """
 
 
+_recent: Dict[str, tuple] = {}          # (query, variables) -> (time, data): identical asks within 2 min
+_recent_lock = threading.Lock()
+_RECENT_TTL = 120
+
+
 def _post(query: str, variables: Dict, timeout: int = 10, retries: int = 3) -> Optional[Dict]:
+    """Every AniList request goes through the shared traffic controller
+    (core.anilist_gate): spaced out, interactive first, one shared back-off."""
+    import json as _json
+    from core import anilist_gate
+    key = query + "|" + _json.dumps(variables, sort_keys=True, default=str)
+    now = time.time()
+    with _recent_lock:
+        hit = _recent.get(key)
+        if hit and now - hit[0] < _RECENT_TTL:
+            import copy
+            return copy.deepcopy(hit[1])
     backoff = 1.5
-    for attempt in range(retries):
+    limited = 0
+    attempt = 0
+    while attempt < retries:
+        if not anilist_gate.acquire():
+            return None                      # AniList asked us to wait longer than a click should
         try:
             resp = requests.post(
                 ANILIST_URL,
@@ -97,12 +117,21 @@ def _post(query: str, variables: Dict, timeout: int = 10, retries: int = 3) -> O
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
                 timeout=timeout,
             )
+            anilist_gate.report(resp.status_code, resp.headers)
             if resp.status_code == 429:
-                wait = int(resp.headers.get("Retry-After", 60))
-                time.sleep(min(wait, 90))
-                continue
+                limited += 1                 # the controller now holds everyone back once
+                if limited > 4:
+                    return None
+                continue                     # a 429 doesn't use up a retry
             resp.raise_for_status()
             data = resp.json()
+            if data.get("data") is not None:
+                import copy
+                with _recent_lock:
+                    _recent[key] = (time.time(), copy.deepcopy(data["data"]))
+                    if len(_recent) > 300:
+                        for k in sorted(_recent, key=lambda k: _recent[k][0])[:100]:
+                            _recent.pop(k, None)
             # GraphQL allows partial success: a response can carry both
             # "data" (with nulls for the failed fields/aliases) and "errors"
             # at once. Treating any "errors" key as total failure discarded
@@ -126,6 +155,7 @@ def _post(query: str, variables: Dict, timeout: int = 10, retries: int = 3) -> O
         except Exception:
             if attempt < retries - 1:
                 time.sleep(backoff * (2 ** attempt))
+        attempt += 1
     return None
 
 
@@ -335,6 +365,12 @@ def get_upcoming_anime(page: int = 1, per_page: int = 20) -> List[Dict]:
 
 
 def refresh_airing_data(anilist_ids: List[int]) -> Dict[int, Optional[Dict]]:
+    from core import anilist_gate
+    with anilist_gate.background():
+        return _refresh_airing_data(anilist_ids)
+
+
+def _refresh_airing_data(anilist_ids: List[int]) -> Dict[int, Optional[Dict]]:
     """Batch-refresh airing data for a list of AniList IDs."""
     if not anilist_ids:
         return {}
@@ -399,6 +435,12 @@ _SEQUEL_NODE_FIELDS = """
 
 
 def get_sequels(anilist_ids: List[int], batch: int = 8) -> Dict[int, List[Dict]]:
+    from core import anilist_gate
+    with anilist_gate.background():
+        return _get_sequels(anilist_ids, batch)
+
+
+def _get_sequels(anilist_ids: List[int], batch: int = 8) -> Dict[int, List[Dict]]:
     """Return {prequel_anilist_id: [sequel media, ...]} for the given ids.
 
     Only direct SEQUEL relations in watchable formats (TV / TV short / ONA /
@@ -445,8 +487,6 @@ def get_sequels(anilist_ids: List[int], batch: int = 8) -> Dict[int, List[Dict]]
                     continue
                 sequels.append(node)
             results[aid] = sequels
-        if i + batch < len(ids):
-            time.sleep(1.0)   # be gentle with AniList's rate limit
     return results
 
 
@@ -499,8 +539,6 @@ def get_metadata_batch(anilist_ids: List[int], batch: int = 5) -> Dict[int, Opti
                 if media:
                     results[aid] = media
                     _cache_put(f"id:{aid}", {**(_cache_get(f"id:{aid}") or {}), **media})
-        if i + batch < len(ids):
-            time.sleep(1.0)
     return results
 
 

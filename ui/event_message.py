@@ -69,7 +69,7 @@ class _Card(QWidget):
     def __init__(self, ev: Dict, parent=None):
         super().__init__(parent)
         self.ev = ev
-        self.kind = ev.get("kind") or ("season" if ev.get("category") == "anime" else ev["id"])
+        self.kind = ev.get("kind") or ("season" if str(ev.get("id", "")).startswith("season_") else ev["id"])
         self.t0 = time.monotonic()
         self.pix: Dict[str, QPixmap] = {}
         self.portraits: List[Optional[QPixmap]] = []
@@ -181,7 +181,10 @@ class _Card(QWidget):
         p.restore()
         eid = self.ev["id"] if self.kind != "season" else "season"
         draw_hero(p, QRectF(r.center().x() - 70, 12, 140, 140), t, eid)
-        heading, body = LETTERS.get(eid, LETTERS["season"])
+        # catalog events without a hand-written letter: their own greeting and words
+        words = [x for x in (self.ev.get("line"), self.ev.get("tagline")) if x]
+        heading, body = LETTERS.get(eid) or (self.ev.get("greeting") or self.ev.get("name", ""),
+                                             "\n\n".join(words))
         if eid == "season":
             heading = self.ev.get("greeting") or heading
         p.setPen(text)
