@@ -146,6 +146,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(3200, self._sweep_finished)
         QTimer.singleShot(9000, self._remind_ratings)
         QTimer.singleShot(20000, self._refresh_event_catalog)
+        QTimer.singleShot(30000, self._trim_image_cache)
         self._milestone_timer = QTimer(self)
         self._milestone_timer.setSingleShot(True)
         self._milestone_timer.timeout.connect(self._check_milestones)
@@ -1631,6 +1632,19 @@ class MainWindow(QMainWindow):
             if not sip.isdeleted(self) and self.isVisible():
                 ask(self, self.db, [self.db.get_anime_by_id(lib_id)])
         QTimer.singleShot(900, _ask)
+
+    def _trim_image_cache(self):
+        """Once a day, in the background: keep covers, banners and title logos
+        under 500 MB (oldest go first; they're fetched again if needed)."""
+        from datetime import date
+        from core.app_settings import app_settings
+        st = app_settings()
+        if str(st.value("image_cache_trimmed", "")) == date.today().isoformat():
+            return
+        st.setValue("image_cache_trimmed", date.today().isoformat())
+        from core.image_cache import purge_cache
+        from workers.workers import Worker, run_worker
+        run_worker(Worker(purge_cache, 500))
 
     def _refresh_event_catalog(self):
         """Weekly, in the background: a newer events catalog (new events, dates)."""

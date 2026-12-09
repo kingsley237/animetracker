@@ -87,6 +87,49 @@ def _tag(p: QPainter, x: float, y: float, text: str, fg: str, bg: QColor) -> flo
 
 # ── spotlight ─────────────────────────────────────────────────────────────────
 
+class _LogoLoader(QWidget):
+    """A soft shimmering bar where the title's logo is about to appear."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(300, 64)
+        self._t = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._step)
+
+    def start(self):
+        from ui.decor import motion_level
+        self.setVisible(True)
+        if motion_level() != "off":
+            self._timer.start(40)
+
+    def stop(self):
+        self._timer.stop()
+        self.setVisible(False)
+
+    def _step(self):
+        self._t = (self._t + 0.04) % 1.6
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0, 8, 260, 44)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 18))
+        p.drawRoundedRect(r, 10, 10)
+        x = r.left() + (self._t - 0.3) * r.width()
+        g = QLinearGradient(x, 0, x + 90, 0)
+        g.setColorAt(0, QColor(255, 255, 255, 0))
+        g.setColorAt(0.5, QColor(255, 255, 255, 40))
+        g.setColorAt(1, QColor(255, 255, 255, 0))
+        path = QPainterPath()
+        path.addRoundedRect(r, 10, 10)
+        p.setClipPath(path)
+        p.fillRect(r, g)
+        p.end()
+
+
 class _Spotlight(QWidget, _Img):
     """Rotating spotlight. Two kinds of slide, told apart at a glance:
       update  news about YOUR library: solid badge (NEW EPISODE, OUT IN HD,
@@ -130,14 +173,19 @@ class _Spotlight(QWidget, _Img):
         self.alt_title = QLabel()
         self.alt_title.setStyleSheet("color:rgba(255,255,255,0.78);font-size:13px;font-weight:700;"
                                      "background:transparent;")
+        self.alt_title.setContentsMargins(2, 0, 0, 0)
+        self.alt_title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.alt_title.setFixedHeight(30)                # its own line: never squeezed onto the logo
         self.alt_title.setVisible(False)
+        self.logo_loader = _LogoLoader()          # while the title's logo is on its way
+        self.logo_loader.setVisible(False)
         self.line = QLabel()
         self.line.setObjectName("heroNext")
         self.blurb = QLabel()
         self.blurb.setObjectName("heroBlurb")
         self.blurb.setWordWrap(True)
         self.blurb.setMaximumWidth(600)
-        for w in (self.title, self.alt_title, self.line, self.blurb):
+        for w in (self.title, self.logo_loader, self.alt_title, self.line, self.blurb):
             lay.addWidget(w)
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -241,7 +289,7 @@ class _Spotlight(QWidget, _Img):
             w = ImageWorker(sl["logo"], ("logo", self.idx))
             w.signals.result.connect(self._on_logo)
             run_worker(w)
-            QTimer.singleShot(1500, lambda i=self.idx: self._logo_fallback(i))
+            QTimer.singleShot(6000, lambda i=self.idx: self._logo_fallback(i))   # no logo after all: text
         self._portraits = []
         for i, url in enumerate(sl.get("portraits") or []):
             self._portraits.append(None)
@@ -261,6 +309,10 @@ class _Spotlight(QWidget, _Img):
         moment while the logo loads, then falls back to text."""
         self._logo_shown = False
         self.alt_title.setVisible(False)
+        self.title.setMinimumHeight(0)
+        self.title.setMaximumHeight(16777215)            # undo a logo's fixed height
+        self.logo_loader.stop()
+        self.title.setVisible(True)
         self.title.setToolTip("")
         url = sl.get("logo")
         if url:
@@ -268,9 +320,8 @@ class _Spotlight(QWidget, _Img):
             path = get_cached_path(url)
             if path and self._show_logo(str(path), sl):
                 return
-            self.title.setWordWrap(False)
-            self.title.setText("")
-            self.title.setMinimumHeight(70)            # hold the space: no jump when it lands
+            self.title.setVisible(False)               # a loader holds the place, then the logo lands
+            self.logo_loader.start()
             return
         self.title.setWordWrap(True)
         self.title.setMinimumHeight(0)
@@ -281,11 +332,16 @@ class _Spotlight(QWidget, _Img):
         if pm.isNull():
             return False
         dpr = self.devicePixelRatioF()
-        sc = pm.scaled(int(460 * dpr), int(96 * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+        # the slide has a fixed height: with the title line under it, the logo
+        # gives up a little height so nothing gets squeezed together
+        max_h = 66 if sl.get("logo_caption") else (84 if sl.get("reason") else 96)
+        sc = pm.scaled(int(460 * dpr), int(max_h * dpr), Qt.AspectRatioMode.KeepAspectRatio,
                        Qt.TransformationMode.SmoothTransformation)
         sc.setDevicePixelRatio(dpr)
+        self.logo_loader.stop()
+        self.title.setVisible(True)
         self.title.setWordWrap(False)                  # word-wrapped labels give pixmaps no height
-        self.title.setMinimumHeight(int(sc.height() / dpr) + 8)
+        self.title.setFixedHeight(int(sc.height() / dpr) + 6)
         self.title.setPixmap(sc)
         self.title.setToolTip(sl["title"])
         if sl.get("logo_caption"):                     # logo not in English: say the real title
@@ -298,6 +354,8 @@ class _Spotlight(QWidget, _Img):
         try:
             if idx == self.idx and not self._logo_shown and self.slides:
                 sl = self.slides[self.idx]
+                self.logo_loader.stop()
+                self.title.setVisible(True)
                 self.title.setWordWrap(True)
                 self.title.setMinimumHeight(0)
                 self.title.setText(sl["title"])
