@@ -39,6 +39,9 @@ class FlowLayout(QLayout):
             it = self._items.pop()
             w = it.widget()
             if w is not None:
+                # hide first: un-parenting a *visible* widget turns it into its
+                # own top-level window for a moment - the "flashing windows"
+                w.hide()
                 w.setParent(None)
                 w.deleteLater()
         self.invalidate()

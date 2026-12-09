@@ -18,7 +18,7 @@ from core.database import DatabaseManager
 
 MOVIE_ALERT_KINDS = ["movie_digital", "movie_theaters", "movie_digital_date",
                      "upcoming_date", "upcoming_trailer"]
-TV_ALERT_KINDS = ["tv_new_episodes", "tv_new_season", "tv_premiere_date", "upcoming_trailer"]
+TV_ALERT_KINDS = ["tv_new_episodes", "tv_new_season", "tv_premiere_date", "upcoming_trailer", "tv_season_out"]
 
 
 def _episodes_from(n: int, page: Optional[Dict]) -> List[Dict]:
@@ -218,6 +218,22 @@ class KinemaSync:
         ws = old.get("watch_status")
         today = datetime.now().strftime("%Y-%m-%d")
 
+        if ws in ("planned", "completed"):
+            # a new season you're waiting for has premiered: ask, don't move
+            before = {(e["season_number"], e["episode_number"]): e for e in known_eps}
+            for e in fresh_eps:
+                if e.get("episode_number") != 1 or not e.get("air_date") or e["air_date"] > today:
+                    continue
+                prev = before.get((e["season_number"], 1))
+                if prev and prev.get("air_date") and prev["air_date"] <= today:
+                    continue                                  # it had already aired
+                n = e["season_number"]
+                self.db.upsert_notification({
+                    **base, "fingerprint": f"tv-season-out:{tid}:{n}",
+                    "kind": "tv_season_out", "title": "New season is out",
+                    "message": f"{title} Season {n} is out. Start watching now, or keep it on your Watchlist.",
+                    "payload": {"tmdb_id": tid, "season": n}})
+
         if ws == "watching":
             before = {(e["season_number"], e["episode_number"]): e for e in known_eps}
             landed = []
@@ -253,11 +269,14 @@ class KinemaSync:
             if n not in known_seasons:
                 if known_seasons and n > max(known_seasons):
                     when = f" It premieres {_label(_day_ts(date))}." if future else ""
+                    from core.status_rules import season_confirmed
+                    moved = (future or not date) and season_confirmed(self.db, old["id"])
                     self.db.upsert_notification({
                         **base, "fingerprint": f"tv-season:{tid}:{n}",
                         "kind": "tv_new_season", "title": "New season",
-                        "message": f"{title} Season {n} is confirmed.{when}",
-                        "payload": {"tmdb_id": tid, "season": n, "date": date}})
+                        "message": f"{title} Season {n} is confirmed.{when}"
+                                   + (" Moved to your Watchlist until it starts." if moved else ""),
+                        "payload": {"tmdb_id": tid, "season": n, "date": date, "moved": bool(moved)}})
             elif future and not known_seasons[n].get("air_date"):
                 self.db.upsert_notification({
                     **base, "fingerprint": f"tv-premiere:{tid}:{n}:{date}",

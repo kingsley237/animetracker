@@ -307,6 +307,10 @@ class ThemeManager(QObject):
             app.setFont(f)
         else:
             app.setFont(self._orig_font)
+        # no repainting half-way through a switch: freeze every window, restyle, thaw
+        frozen = [w for w in app.topLevelWidgets() if w.isVisible() and w.updatesEnabled()]
+        for w in frozen:
+            w.setUpdatesEnabled(False)
         if self._base_qss:
             app.setStyleSheet(self._render_qss())
         for w in app.allWidgets():
@@ -318,6 +322,11 @@ class ThemeManager(QObject):
                     bt = w.property("_rk_text")
                     if bt is not None:
                         _ORIG_SET_TEXT(w, self.css(bt))
+            except RuntimeError:
+                pass
+        for w in frozen:
+            try:
+                w.setUpdatesEnabled(True)
                 w.update()
             except RuntimeError:
                 pass

@@ -563,6 +563,9 @@ class TVSection(QWidget):
         self.changed.emit(r["id"])
 
     def _set_status(self, ws: str):
+        if ws in ("watching", "planned"):
+            from core.status_rules import respect_choice
+            respect_choice(self._row["id"])
         upd = {"watch_status": ws}
         if ws != "completed":
             upd["completed_at"] = None

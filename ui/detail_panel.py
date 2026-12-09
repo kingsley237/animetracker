@@ -717,6 +717,8 @@ class DetailPanel(QWidget):
     def _planned_move_to_watching(self, aid: int):
         if not self._anime or self._anime["id"] != aid:
             return
+        from core.status_rules import respect_choice
+        respect_choice(aid)
         self.db.update_anime(aid, {"watch_status": "watching"})
         self._anime["watch_status"] = "watching"
         self.watch_status_changed.emit(aid, "watching")
@@ -831,7 +833,10 @@ class DetailPanel(QWidget):
     def _build_episodes(self, anime: Dict):
         for i in reversed(range(self.ep_vbox.count())):
             w = self.ep_vbox.itemAt(i).widget()
-            if w: w.setParent(None)
+            if w:
+                w.hide()                 # never un-parent a visible widget (it flashes as a window)
+                w.setParent(None)
+                w.deleteLater()
         self._ep_rows.clear()
         self.export_btn.setVisible(False)
 

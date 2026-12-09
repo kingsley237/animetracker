@@ -68,11 +68,14 @@ def test_appearance_and_preview(qapp, db):
     try:
         page = AppearancePage()
         page._choose("sakura_dawn")
+        page._apply_timer.stop(); page._apply_now()       # applied a moment after the click
         assert tm.theme.id == "sakura_dawn" and app_settings().value("theme_id") == "sakura_dawn"
         page._set_accent("#38bdf8")
+        page._apply_timer.stop(); page._apply_now()
         assert tm.theme.roles["violet"] == "#38bdf8"
         page.slider.setValue(110)
         page._set_scale()
+        page._apply_timer.stop(); page._apply_now()
         assert abs(tm.font_scale - 1.1) < 1e-6
         # preview another theme, then cancel -> back to Sakura exactly
         from PyQt6.QtWidgets import QMainWindow, QWidget

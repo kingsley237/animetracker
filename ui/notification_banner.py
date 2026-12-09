@@ -14,6 +14,7 @@ class NotificationBanner(QFrame):
     open_anime = pyqtSignal(int)
     mark_watched = pyqtSignal(int, int)
     move_to_watching = pyqtSignal(int)
+    set_status = pyqtSignal(int, str)
     remind_later = pyqtSignal(int)
     dismissed = pyqtSignal(int)
     play_trailer = pyqtSignal(str, str, str)   # trailer id, site, title
@@ -184,9 +185,12 @@ class NotificationBanner(QFrame):
             episode = int(payload.get("episode") or 0)
             actions.append(("Mark Watched", lambda: self._mark_watched(aid, episode), True))
             actions.append(("Open", lambda: self._open(aid), False))
-        elif kind == "planned_started":
-            actions.append(("Move to Watching", lambda: self._move_to_watching(aid), True))
+        elif kind in ("planned_started", "tv_season_out"):
+            actions.append(("▶  Start watching", lambda: self._move_to_watching(aid), True))
             actions.append(("Open", lambda: self._open(aid), False))
+        elif kind == "tv_new_season" and payload.get("moved"):
+            actions.append(("Open", lambda: self._open(aid), True))
+            actions.append(("Keep in Completed", lambda: self._set_status(nid, aid, "completed"), False))
         elif kind == "upcoming_trailer" and payload.get("trailer_id"):
             actions.append(("▶  Watch Trailer", lambda: self._play(payload), True))
             actions.append(("Open", lambda: self._open(aid), False))
@@ -196,6 +200,10 @@ class NotificationBanner(QFrame):
         actions.append(("Later", lambda: self._remind(nid), False))
         actions.append(("Dismiss", lambda: self._dismiss(nid), False))
         return actions
+
+    def _set_status(self, nid: int, aid: int, status: str):
+        self.set_status.emit(aid, status)
+        self._dismiss(nid)
 
     def _kind_label(self, kind: str) -> str:
         return {
@@ -210,6 +218,7 @@ class NotificationBanner(QFrame):
             "movie_digital": "OUT IN HD",
             "tv_new_episodes": "NEW EPISODE",
             "tv_new_season": "NEW SEASON",
+            "tv_season_out": "SEASON PREMIERE",
             "tv_premiere_date": "PREMIERE DATE",
             "movie_digital_date": "HD DATE",
             "new_season": "NEW SEASON",

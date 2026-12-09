@@ -146,6 +146,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(3200, self._sweep_finished)
         QTimer.singleShot(9000, self._remind_ratings)
         QTimer.singleShot(20000, self._refresh_event_catalog)
+        QTimer.singleShot(30000, self._trim_image_cache)
         self._milestone_timer = QTimer(self)
         self._milestone_timer.setSingleShot(True)
         self._milestone_timer.timeout.connect(self._check_milestones)
@@ -288,6 +289,7 @@ class MainWindow(QMainWindow):
         self.notification_banner.open_anime.connect(self._open_notification_anime)
         self.notification_banner.mark_watched.connect(self._mark_notification_episode)
         self.notification_banner.move_to_watching.connect(self._move_notification_to_watching)
+        self.notification_banner.set_status.connect(self._set_notification_status)
         self.notification_banner.remind_later.connect(self._remind_notification_later)
         self.notification_banner.dismissed.connect(self._dismiss_notification)
         self.notification_banner.play_trailer.connect(self._play_trailer)
@@ -1631,6 +1633,19 @@ class MainWindow(QMainWindow):
                 ask(self, self.db, [self.db.get_anime_by_id(lib_id)])
         QTimer.singleShot(900, _ask)
 
+    def _trim_image_cache(self):
+        """Once a day, in the background: keep covers, banners and title logos
+        under 500 MB (oldest go first; they're fetched again if needed)."""
+        from datetime import date
+        from core.app_settings import app_settings
+        st = app_settings()
+        if str(st.value("image_cache_trimmed", "")) == date.today().isoformat():
+            return
+        st.setValue("image_cache_trimmed", date.today().isoformat())
+        from core.image_cache import purge_cache
+        from workers.workers import Worker, run_worker
+        run_worker(Worker(purge_cache, 500))
+
     def _refresh_event_catalog(self):
         """Weekly, in the background: a newer events catalog (new events, dates)."""
         def done(updated):
@@ -1843,6 +1858,7 @@ class MainWindow(QMainWindow):
         card = self._cards.pop(anime_id, None)
         if card:
             self.grid_layout.removeWidget(card)
+            card.hide()
             card.setParent(None)
             card.deleteLater()
         has_cards = bool(self._cards)
@@ -2401,9 +2417,26 @@ class MainWindow(QMainWindow):
         from ui.toast import Toast
         Toast.show(self, f"Episode {episode} marked watched.", kind="success")
 
+    def _set_notification_status(self, anime_id: int, status: str):
+        """E.g. "Keep in Completed" on a season moved to the Watchlist."""
+        if not anime_id:
+            return
+        upd = {"watch_status": status}
+        if status != "completed":
+            upd["completed_at"] = None
+        self.db.update_anime(anime_id, upd)
+        self._on_watch_status_changed(anime_id, status)
+        from core.status_rules import LABELS
+        from ui.toast import Toast
+        row = self.db.get_anime_by_id(anime_id) or {}
+        label = LABELS.get(row.get("media_type") or "anime", {}).get(status, status)
+        Toast.show(self, f"Kept in {label}.", kind="success")
+
     def _move_notification_to_watching(self, anime_id: int):
         if not anime_id:
             return
+        from core.status_rules import respect_choice
+        respect_choice(anime_id)
         self.db.update_anime(anime_id, {"watch_status": "watching"})
         self._on_watch_status_changed(anime_id, "watching")
         from ui.toast import Toast
@@ -2666,10 +2699,51 @@ class MainWindow(QMainWindow):
 
     def _on_new_seasons_ready(self, items):
         self._apply_new_season_ribbons()
+        items = [it for it in (items or []) if not self._auto_plan_sequel(it)]
         if items:
             self.new_season_spotlight.show_notifications(items)
             if self.detail_panel.isVisible():
                 self.new_season_spotlight.pause_for_detail()
+
+    def _auto_plan_sequel(self, item: Dict) -> bool:
+        """The next season of an anime you finished is confirmed (dated) or
+        airing: add it to Plan to watch by itself (Undo in the toast). When it
+        airs, "Now airing - Start watching" asks before moving it. Sequels of
+        dropped shows and long-finished ones still just get the spotlight."""
+        p = (item or {}).get("payload") or {}
+        seq, pre = p.get("sequel") or {}, p.get("prequel") or {}
+        if pre.get("source") != "completed" or p.get("phase") not in ("announced", "airing"):
+            return False
+        sid = seq.get("id")
+        if not sid or self.db.get_anime_by_anilist_id(sid) or (item.get("id") or 0) < 0:
+            return False
+        title = seq.get("title") or "The new season"
+        nid = item.get("id")
+        from core.api import get_anime_by_id
+
+        def done(media):
+            from PyQt6 import sip
+            if not media or sip.isdeleted(self) or self.db.get_anime_by_anilist_id(sid):
+                return
+            from core.anime_add import add_media_to_library
+            add_media_to_library(self.db, media, "planned")
+            row = self.db.get_anime_by_anilist_id(sid)
+            self._dismiss_new_season(nid)
+            self._load_library_for_current_page()
+            from ui.toast import Toast
+
+            def undo():
+                if row:
+                    self.db.delete_anime(row["id"])
+                    self._load_library_for_current_page()
+            when = " — it starts soon" if p.get("phase") == "announced" else " — it's airing now"
+            Toast.show(self, f"{title} is confirmed{when}. Added to your Plan to watch.",
+                       kind="success", duration=9000, action=("Undo", undo))
+
+        w = Worker(get_anime_by_id, sid)
+        w.signals.result.connect(done)
+        run_worker(w)
+        return True
 
     def _new_season_items(self) -> List[Dict]:
         if self._demo_new_season:

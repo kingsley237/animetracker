@@ -246,3 +246,26 @@ def test_this_week_popover_per_library(qapp, db, monkeypatch):
     page._show_popover(anime)                       # same entry again: closes
     pump(50)
     page.close()
+
+
+
+def test_old_news_leaves_the_spotlight(db):
+    import time
+    from core import up_next
+    from tests.conftest import add_anime
+    lid = add_anime(db, "Ray Gunn", "planned", media_type="movie", status="NOT_YET_RELEASED")
+    db.upsert_notification({"fingerprint": "t1", "kind": "upcoming_trailer", "anime_id": lid,
+                            "title": "New trailer is out", "message": "x", "payload": {}})
+    assert any(u["id"] == lid for u in up_next.library_updates(db))
+    later = time.time() + 11 * 86400
+    assert not any(u["id"] == lid for u in up_next.library_updates(db, now=later))
+
+
+def test_logo_language_rules():
+    from core.title_art import _best
+    logos = [{"iso_639_1": "pt", "file_path": "/pt.png", "vote_average": 9},
+             {"iso_639_1": None, "file_path": "/none.png"}, {"iso_639_1": "en", "file_path": "/en.png"}]
+    assert _best(logos)[1] == "en"                                  # English first
+    url, lang = _best([l for l in logos if l["iso_639_1"] != "en"])
+    assert url.endswith("/none.png") and lang == ""                 # untagged -> real title shown under it
+    assert _best([logos[0]]) == ("", "")                            # never another language

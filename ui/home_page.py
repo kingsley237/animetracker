@@ -87,6 +87,49 @@ def _tag(p: QPainter, x: float, y: float, text: str, fg: str, bg: QColor) -> flo
 
 # ── spotlight ─────────────────────────────────────────────────────────────────
 
+class _LogoLoader(QWidget):
+    """A soft shimmering bar where the title's logo is about to appear."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(300, 64)
+        self._t = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._step)
+
+    def start(self):
+        from ui.decor import motion_level
+        self.setVisible(True)
+        if motion_level() != "off":
+            self._timer.start(40)
+
+    def stop(self):
+        self._timer.stop()
+        self.setVisible(False)
+
+    def _step(self):
+        self._t = (self._t + 0.04) % 1.6
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0, 8, 260, 44)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 18))
+        p.drawRoundedRect(r, 10, 10)
+        x = r.left() + (self._t - 0.3) * r.width()
+        g = QLinearGradient(x, 0, x + 90, 0)
+        g.setColorAt(0, QColor(255, 255, 255, 0))
+        g.setColorAt(0.5, QColor(255, 255, 255, 40))
+        g.setColorAt(1, QColor(255, 255, 255, 0))
+        path = QPainterPath()
+        path.addRoundedRect(r, 10, 10)
+        p.setClipPath(path)
+        p.fillRect(r, g)
+        p.end()
+
+
 class _Spotlight(QWidget, _Img):
     """Rotating spotlight. Two kinds of slide, told apart at a glance:
       update  news about YOUR library: solid badge (NEW EPISODE, OUT IN HD,
@@ -97,6 +140,7 @@ class _Spotlight(QWidget, _Img):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._logo_shown = False
         self.slides: List[Dict] = []
         self.idx = 0
         self._pix = None
@@ -125,13 +169,23 @@ class _Spotlight(QWidget, _Img):
         self.title = QLabel()
         self.title.setObjectName("heroTitle")
         self.title.setWordWrap(True)
+        # the plain title under a logo that isn't in English (or has no text tag)
+        self.alt_title = QLabel()
+        self.alt_title.setStyleSheet("color:rgba(255,255,255,0.78);font-size:13px;font-weight:700;"
+                                     "background:transparent;")
+        self.alt_title.setContentsMargins(2, 0, 0, 0)
+        self.alt_title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.alt_title.setFixedHeight(30)                # its own line: never squeezed onto the logo
+        self.alt_title.setVisible(False)
+        self.logo_loader = _LogoLoader()          # while the title's logo is on its way
+        self.logo_loader.setVisible(False)
         self.line = QLabel()
         self.line.setObjectName("heroNext")
         self.blurb = QLabel()
         self.blurb.setObjectName("heroBlurb")
         self.blurb.setWordWrap(True)
         self.blurb.setMaximumWidth(600)
-        for w in (self.title, self.line, self.blurb):
+        for w in (self.title, self.logo_loader, self.alt_title, self.line, self.blurb):
             lay.addWidget(w)
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -175,17 +229,27 @@ class _Spotlight(QWidget, _Img):
     def item(self) -> Optional[Dict]:
         return self.slides[self.idx].get("item") if self.slides else None
 
-    def set_slides(self, slides: List[Dict], keep: bool = False):
+    on_shown = None                      # callback(key): a slide was actually shown
+
+    def set_slides(self, slides: List[Dict], keep: bool = False, start_after: str = ""):
         cur = self.slides[self.idx].get("key") if (keep and self.slides) else None
         self.slides = slides
-        idx = next((k for k, sl in enumerate(slides) if cur and sl.get("key") == cur), 0)
-        self.show_slide(idx)
+        idx = next((k for k, sl in enumerate(slides) if cur and sl.get("key") == cur), None)
+        if idx is None and start_after:
+            # back on Home: carry on after the slide you saw last, not from the top
+            last = next((k for k, sl in enumerate(slides) if sl.get("key") == start_after), None)
+            idx = (last + 1) % len(slides) if last is not None else 0
+            if slides and slides[0].get("kind") == "event":
+                idx = 0                  # an event on today still leads
+        self.show_slide(idx or 0)
 
     def show_slide(self, idx: int):
         if not self.slides:
             return
         self.idx = idx % len(self.slides)
         sl = self.slides[self.idx]
+        if self.on_shown and self.isVisible():
+            self.on_shown(sl.get("key") or "")
         tag, color = LIB[sl["media"]]
         self._color = color
         pick = sl["kind"] == "pick"
@@ -206,9 +270,7 @@ class _Spotlight(QWidget, _Img):
                                "background:rgba(8,9,14,0.6);border-radius:8px;padding:3px 9px;")
         self.reason.setText(sl.get("reason") or "")
         self.reason.setVisible(bool(sl.get("reason")))
-        self.title.setWordWrap(True)
-        self.title.setMinimumHeight(0)
-        self.title.setText(sl["title"])
+        self._set_title(sl)
         self.line.setText(sl.get("line") or "")
         self.blurb.setText(sl.get("blurb") or "")
         for b, key in ((self.btn1, "primary"), (self.btn2, "secondary"), (self.btn3, "watch")):
@@ -216,17 +278,18 @@ class _Spotlight(QWidget, _Img):
             b.setVisible(bool(spec))
             if spec:
                 b.setText(spec[0])
-        self.btn1.setStyleSheet(f"QPushButton#spotPrimary{{background:{color};color:#0b0d12;border:none;"
+        self.btn1.setStyleSheet(f"QPushButton#spotPrimary{{background:{sl.get('accent') or color};color:#0b0d12;border:none;"
                                 "border-radius:11px;padding:0 20px;font-size:13px;font-weight:800;}}")
         many = len(self.slides) > 1
         self.prev.setVisible(many)
         self.next.setVisible(many)
         self._load_img(sl.get("img") or "")
         self._tick()
-        if sl.get("logo"):                       # the show's own title art instead of plain text
+        if sl.get("logo") and not self._logo_shown:   # not on disk yet: fetch, text as a fallback
             w = ImageWorker(sl["logo"], ("logo", self.idx))
             w.signals.result.connect(self._on_logo)
             run_worker(w)
+            QTimer.singleShot(6000, lambda i=self.idx: self._logo_fallback(i))   # no logo after all: text
         self._portraits = []
         for i, url in enumerate(sl.get("portraits") or []):
             self._portraits.append(None)
@@ -240,22 +303,72 @@ class _Spotlight(QWidget, _Img):
             self._hero_timer.stop()
         self.update()
 
+    def _set_title(self, sl: Dict):
+        """The title's own logo when we have it on disk (shown at once - no
+        plain-text-then-logo jump); otherwise the title stays quiet for a
+        moment while the logo loads, then falls back to text."""
+        self._logo_shown = False
+        self.alt_title.setVisible(False)
+        self.title.setMinimumHeight(0)
+        self.title.setMaximumHeight(16777215)            # undo a logo's fixed height
+        self.logo_loader.stop()
+        self.title.setVisible(True)
+        self.title.setToolTip("")
+        url = sl.get("logo")
+        if url:
+            from core.image_cache import get_cached_path
+            path = get_cached_path(url)
+            if path and self._show_logo(str(path), sl):
+                return
+            self.title.setVisible(False)               # a loader holds the place, then the logo lands
+            self.logo_loader.start()
+            return
+        self.title.setWordWrap(True)
+        self.title.setMinimumHeight(0)
+        self.title.setText(sl["title"])
+
+    def _show_logo(self, path: str, sl: Dict) -> bool:
+        pm = QPixmap(path)
+        if pm.isNull():
+            return False
+        dpr = self.devicePixelRatioF()
+        # the slide has a fixed height: with the title line under it, the logo
+        # gives up a little height so nothing gets squeezed together
+        max_h = 66 if sl.get("logo_caption") else (84 if sl.get("reason") else 96)
+        sc = pm.scaled(int(460 * dpr), int(max_h * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation)
+        sc.setDevicePixelRatio(dpr)
+        self.logo_loader.stop()
+        self.title.setVisible(True)
+        self.title.setWordWrap(False)                  # word-wrapped labels give pixmaps no height
+        self.title.setFixedHeight(int(sc.height() / dpr) + 6)
+        self.title.setPixmap(sc)
+        self.title.setToolTip(sl["title"])
+        if sl.get("logo_caption"):                     # logo not in English: say the real title
+            self.alt_title.setText(sl["title"])
+            self.alt_title.setVisible(True)
+        self._logo_shown = True
+        return True
+
+    def _logo_fallback(self, idx: int):
+        try:
+            if idx == self.idx and not self._logo_shown and self.slides:
+                sl = self.slides[self.idx]
+                self.logo_loader.stop()
+                self.title.setVisible(True)
+                self.title.setWordWrap(True)
+                self.title.setMinimumHeight(0)
+                self.title.setText(sl["title"])
+        except RuntimeError:
+            pass
+
     def _on_logo(self, result):
         try:
             (_tag, idx), _s, path = result
-            if not path or idx != self.idx:
+            if idx != self.idx or self._logo_shown:
                 return
-            pm = QPixmap(str(path))
-            if pm.isNull():
-                return
-            dpr = self.devicePixelRatioF()
-            sc = pm.scaled(int(460 * dpr), int(96 * dpr), Qt.AspectRatioMode.KeepAspectRatio,
-                           Qt.TransformationMode.SmoothTransformation)
-            sc.setDevicePixelRatio(dpr)
-            self.title.setWordWrap(False)              # word-wrapped labels give pixmaps no height
-            self.title.setMinimumHeight(int(sc.height() / dpr) + 8)
-            self.title.setPixmap(sc)
-            self.title.setToolTip(self.slides[self.idx]["title"])
+            if not path or not self._show_logo(str(path), self.slides[self.idx]):
+                self._logo_fallback(idx)
         except RuntimeError:
             pass
 
@@ -1095,6 +1208,56 @@ class HomePage(QWidget):
         if slides:
             self.hero.set_slides(slides, keep=keep)
 
+    # ── spotlight freshness: nothing camps at the front ─────────────────────
+
+    _SEEN_KEY = "spotlight_seen"
+
+    def _seen(self) -> Dict:
+        import json
+        from core.app_settings import app_settings
+        try:
+            return json.loads(str(app_settings().value(self._SEEN_KEY, "") or "{}"))
+        except ValueError:
+            return {}
+
+    def _note_shown(self, key: str):
+        """Count a view (once a minute at most) and remember the last slide shown."""
+        if not key:
+            return
+        import json
+        import time as _t
+        from core.app_settings import app_settings
+        seen = self._seen()
+        now = _t.time()
+        n, first, last = seen.get(key, [0, now, 0])
+        if now - first > 3 * 86400:
+            n, first = 0, now                      # a fresh 3-day window
+        if now - last > 60:
+            n += 1
+        seen[key] = [n, first, now]
+        seen = {k: v for k, v in seen.items() if now - v[2] < 7 * 86400}
+        st = app_settings()
+        st.setValue(self._SEEN_KEY, json.dumps(seen))
+        st.setValue("spotlight_last", key)
+
+    def _last_shown(self) -> str:
+        from core.app_settings import app_settings
+        return str(app_settings().value("spotlight_last", "") or "")
+
+    def _rest_stale(self, slides: List[Dict]) -> List[Dict]:
+        """Seen 6+ times in 3 days without you acting on it: step behind the
+        fresh slides for a day (still there, just not up front). Events and
+        episodes out less than a day keep their place."""
+        import time as _t
+        seen, now = self._seen(), _t.time()
+
+        def stale(sl):
+            if sl.get("kind") == "event" or sl.get("fresh"):
+                return False
+            n, first, _last = seen.get(sl.get("key") or "", [0, now, 0])
+            return n >= 6 and now - first < 3 * 86400
+        return [s for s in slides if not stale(s)] + [s for s in slides if stale(s)]
+
     # A new mix every few hours and every app start; recently shown picks rest.
     _ROTATE_EVERY = 4 * 3600
     _SESSION_SEED = None
@@ -1137,6 +1300,37 @@ class HomePage(QWidget):
         t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", text or "")).strip()
         return t if len(t) < 190 else t[:185].rsplit(" ", 1)[0] + "…"
 
+    _logo_wait: set = set()
+
+    def _with_identity(self, sl: Dict, row: Optional[Dict]) -> Dict:
+        """The title's own look: its official logo instead of plain text, and its
+        signature colour on the buttons (looked up once, cached for a month)."""
+        if not row:
+            return sl
+        from core import title_art
+        acc = title_art.accent(row)
+        if acc:
+            sl["accent"] = acc
+        logo = title_art.cached_logo(row)
+        if logo:
+            sl.setdefault("logo", logo)
+            if title_art.logo_lang(row) != "en":
+                sl["logo_caption"] = True
+        elif logo is None:
+            key = title_art._key(row)
+            if key not in HomePage._logo_wait:
+                HomePage._logo_wait.add(key)
+                w = Worker(title_art.fetch_logo, dict(row))
+
+                def done(url, key=key):
+                    HomePage._logo_wait.discard(key)
+                    from PyQt6 import sip
+                    if url and not sip.isdeleted(self) and getattr(self, "_updates", None) is not None:
+                        self._render_spotlight(keep=True)
+                w.signals.result.connect(done)
+                run_worker(w)
+        return sl
+
     def _with_watch(self, sl: Dict, row: Optional[Dict]) -> Dict:
         """Add "▶ Watch Ep 7 · Telegram" when the title has quick links and
         something to watch."""
@@ -1145,7 +1339,7 @@ class HomePage(QWidget):
             act = hero_action(self.db, row)
             if act:
                 sl["watch"] = act
-        return sl
+        return self._with_identity(sl, row)
 
     def _update_slide(self, u: Dict) -> Dict:
         row, kind = u["row"], u["update"]
@@ -1275,11 +1469,17 @@ class HomePage(QWidget):
         kind = {"anime": "Anime", "tv": "TV show", "movie": "Movie"}[h["media_type"]]
         bits = [kind] + ([str(h["year"])] if h.get("year") else []) + \
             ([f"★ {h['score'] / 10:.1f}"] if h.get("score") else [])
-        return {"kind": "pick", "key": f"k{h['media_type']}{h['provider_id']}", "badge": "FOR YOU",
+        return self._with_identity({
+                "kind": "pick", "key": f"k{h['media_type']}{h['provider_id']}", "badge": "FOR YOU",
                 "media": h["media_type"], "title": h.get("title") or "", "img": img,
                 "reason": h.get("reason") or "", "line": "   ·   ".join(bits),
                 "blurb": self._blurb(h.get("overview")), "progress": None,
-                "primary": ("Preview && add", lambda h=h: self.open_pick.emit(h))}
+                "primary": ("Preview && add", lambda h=h: self.open_pick.emit(h))},
+                {"media_type": h["media_type"], "title": h.get("title") or "",
+                 "romaji_title": h.get("title") or "", "english_title": h.get("title") or "",
+                 "tmdb_id": h.get("provider_id") if h["media_type"] in ("tv", "movie") else None,
+                 "cover_color": ((raw.get("coverImage") or {}).get("color") or "") if h["media_type"] == "anime" else "",
+                 "format": raw.get("format") or ""})
 
     def _fallback_hero(self, up: List[Dict]) -> Optional[Dict]:
         mine = [u for u in up if u["media"] in ("anime", "tv")
