@@ -18,7 +18,6 @@ build/
 venv/
 env/
 ENV/
-.env
 
 # ── User data — NEVER commit this ────────────────────────────────────────────
 data/
@@ -40,7 +39,6 @@ logs/
 
 # ── IDEs ─────────────────────────────────────────────────────────────────────
 .idea/
-.vscode/
 *.sublime-project
 *.sublime-workspace
 
@@ -63,7 +61,6 @@ dist/
 build/
 
 # ── Secrets ───────────────────────────────────────────────────────────────────
-.env
 secrets.py
 config_local.py
 temp_auto_push.bat
@@ -76,3 +73,5 @@ branch_structure.json
 # Local API credentials (never commit)
 secrets.local.json
 core/_embedded_secrets.py
+config.bat
+node_modules

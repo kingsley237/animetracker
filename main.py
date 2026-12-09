@@ -228,6 +228,8 @@ def main():
     first = _open_target()
     if first.startswith("open:"):
         from PyQt6.QtCore import QTimer as _QT
+import utils.transport
+import utils.session
         _QT.singleShot(1500, lambda: window.handle_external(first))
 
     exit_code = app.exec()
