@@ -97,6 +97,7 @@ class _Spotlight(QWidget, _Img):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._logo_shown = False
         self.slides: List[Dict] = []
         self.idx = 0
         self._pix = None
@@ -125,13 +126,18 @@ class _Spotlight(QWidget, _Img):
         self.title = QLabel()
         self.title.setObjectName("heroTitle")
         self.title.setWordWrap(True)
+        # the plain title under a logo that isn't in English (or has no text tag)
+        self.alt_title = QLabel()
+        self.alt_title.setStyleSheet("color:rgba(255,255,255,0.78);font-size:13px;font-weight:700;"
+                                     "background:transparent;")
+        self.alt_title.setVisible(False)
         self.line = QLabel()
         self.line.setObjectName("heroNext")
         self.blurb = QLabel()
         self.blurb.setObjectName("heroBlurb")
         self.blurb.setWordWrap(True)
         self.blurb.setMaximumWidth(600)
-        for w in (self.title, self.line, self.blurb):
+        for w in (self.title, self.alt_title, self.line, self.blurb):
             lay.addWidget(w)
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -216,9 +222,7 @@ class _Spotlight(QWidget, _Img):
                                "background:rgba(8,9,14,0.6);border-radius:8px;padding:3px 9px;")
         self.reason.setText(sl.get("reason") or "")
         self.reason.setVisible(bool(sl.get("reason")))
-        self.title.setWordWrap(True)
-        self.title.setMinimumHeight(0)
-        self.title.setText(sl["title"])
+        self._set_title(sl)
         self.line.setText(sl.get("line") or "")
         self.blurb.setText(sl.get("blurb") or "")
         for b, key in ((self.btn1, "primary"), (self.btn2, "secondary"), (self.btn3, "watch")):
@@ -233,10 +237,11 @@ class _Spotlight(QWidget, _Img):
         self.next.setVisible(many)
         self._load_img(sl.get("img") or "")
         self._tick()
-        if sl.get("logo"):                       # the show's own title art instead of plain text
+        if sl.get("logo") and not self._logo_shown:   # not on disk yet: fetch, text as a fallback
             w = ImageWorker(sl["logo"], ("logo", self.idx))
             w.signals.result.connect(self._on_logo)
             run_worker(w)
+            QTimer.singleShot(1500, lambda i=self.idx: self._logo_fallback(i))
         self._portraits = []
         for i, url in enumerate(sl.get("portraits") or []):
             self._portraits.append(None)
@@ -250,22 +255,62 @@ class _Spotlight(QWidget, _Img):
             self._hero_timer.stop()
         self.update()
 
+    def _set_title(self, sl: Dict):
+        """The title's own logo when we have it on disk (shown at once - no
+        plain-text-then-logo jump); otherwise the title stays quiet for a
+        moment while the logo loads, then falls back to text."""
+        self._logo_shown = False
+        self.alt_title.setVisible(False)
+        self.title.setToolTip("")
+        url = sl.get("logo")
+        if url:
+            from core.image_cache import get_cached_path
+            path = get_cached_path(url)
+            if path and self._show_logo(str(path), sl):
+                return
+            self.title.setWordWrap(False)
+            self.title.setText("")
+            self.title.setMinimumHeight(70)            # hold the space: no jump when it lands
+            return
+        self.title.setWordWrap(True)
+        self.title.setMinimumHeight(0)
+        self.title.setText(sl["title"])
+
+    def _show_logo(self, path: str, sl: Dict) -> bool:
+        pm = QPixmap(path)
+        if pm.isNull():
+            return False
+        dpr = self.devicePixelRatioF()
+        sc = pm.scaled(int(460 * dpr), int(96 * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+                       Qt.TransformationMode.SmoothTransformation)
+        sc.setDevicePixelRatio(dpr)
+        self.title.setWordWrap(False)                  # word-wrapped labels give pixmaps no height
+        self.title.setMinimumHeight(int(sc.height() / dpr) + 8)
+        self.title.setPixmap(sc)
+        self.title.setToolTip(sl["title"])
+        if sl.get("logo_caption"):                     # logo not in English: say the real title
+            self.alt_title.setText(sl["title"])
+            self.alt_title.setVisible(True)
+        self._logo_shown = True
+        return True
+
+    def _logo_fallback(self, idx: int):
+        try:
+            if idx == self.idx and not self._logo_shown and self.slides:
+                sl = self.slides[self.idx]
+                self.title.setWordWrap(True)
+                self.title.setMinimumHeight(0)
+                self.title.setText(sl["title"])
+        except RuntimeError:
+            pass
+
     def _on_logo(self, result):
         try:
             (_tag, idx), _s, path = result
-            if not path or idx != self.idx:
+            if idx != self.idx or self._logo_shown:
                 return
-            pm = QPixmap(str(path))
-            if pm.isNull():
-                return
-            dpr = self.devicePixelRatioF()
-            sc = pm.scaled(int(460 * dpr), int(96 * dpr), Qt.AspectRatioMode.KeepAspectRatio,
-                           Qt.TransformationMode.SmoothTransformation)
-            sc.setDevicePixelRatio(dpr)
-            self.title.setWordWrap(False)              # word-wrapped labels give pixmaps no height
-            self.title.setMinimumHeight(int(sc.height() / dpr) + 8)
-            self.title.setPixmap(sc)
-            self.title.setToolTip(self.slides[self.idx]["title"])
+            if not path or not self._show_logo(str(path), self.slides[self.idx]):
+                self._logo_fallback(idx)
         except RuntimeError:
             pass
 
@@ -1211,6 +1256,8 @@ class HomePage(QWidget):
         logo = title_art.cached_logo(row)
         if logo:
             sl.setdefault("logo", logo)
+            if title_art.logo_lang(row) != "en":
+                sl["logo_caption"] = True
         elif logo is None:
             key = title_art._key(row)
             if key not in HomePage._logo_wait:

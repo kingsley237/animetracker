@@ -44,15 +44,23 @@ def _load() -> Dict[str, list]:
 def cached_logo(row: Dict) -> Optional[str]:
     with _lock:
         hit = _load().get(_key(row))
-    if hit and time.time() - hit[1] < TTL:
+    if hit and time.time() - hit[1] < TTL and (len(hit) > 2 or not hit[0]):
         return hit[0]
-    return None
+    return None                         # unknown (or from before languages were kept): look again
 
 
-def _store(row: Dict, url: str):
+def logo_lang(row: Dict) -> str:
+    """'en' | 'ja' | '' (no language tag) - anything but 'en' gets the plain
+    title shown under it, so you always know what the title really is."""
+    with _lock:
+        hit = _load().get(_key(row))
+    return (hit[2] if hit and len(hit) > 2 else "") or ""
+
+
+def _store(row: Dict, url: str, lang: str = ""):
     with _lock:
         m = _load()
-        m[_key(row)] = [url, time.time()]
+        m[_key(row)] = [url, time.time(), lang]
         try:
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             CACHE.write_text(json.dumps(m), encoding="utf-8")
@@ -60,24 +68,29 @@ def _store(row: Dict, url: str):
             pass
 
 
-def _best(logos) -> str:
+def _best(logos):
+    """(url, language): an English logo if there is one, else a language-free
+    one, else Japanese. Never another language (that's how "O Segredo de
+    Neverwas" got in)."""
     from core import tmdb
-    logos = sorted(logos or [], key=lambda l: (l.get("iso_639_1") != "en",
-                                               (l.get("file_path") or "").endswith(".svg"),
-                                               -(l.get("vote_average") or 0)))
-    return tmdb.image_url(logos[0]["file_path"], "w500") if logos else ""
+    rank = {"en": 0, None: 1, "": 1, "xx": 1, "ja": 2}
+    ok = [l for l in (logos or []) if l.get("iso_639_1") in rank and not (l.get("file_path") or "").endswith(".svg")]
+    ok.sort(key=lambda l: (rank[l.get("iso_639_1")], -(l.get("vote_average") or 0)))
+    if not ok:
+        return "", ""
+    return tmdb.image_url(ok[0]["file_path"], "w500"), ok[0].get("iso_639_1") or ""
 
 
 def fetch_logo(row: Dict) -> str:
     """Look the title's logo up on TMDB (and cache the answer, even 'none')."""
     from core import tmdb
-    url = ""
+    url, lang = "", ""
     try:
         media = row.get("media_type") or "anime"
         params = {"include_image_language": "en,null,ja"}
         if media in ("tv", "movie") and row.get("tmdb_id"):
             im = tmdb.get(f"/{media}/{int(row['tmdb_id'])}/images", params, ttl=7 * 86400) or {}
-            url = _best(im.get("logos"))
+            url, lang = _best(im.get("logos"))
         else:
             fmt = (row.get("format") or "").upper()
             kinds = ("movie", "tv") if fmt == "MOVIE" else ("tv", "movie")
@@ -87,13 +100,19 @@ def fetch_logo(row: Dict) -> str:
                     res = [r for r in res if 16 in (r.get("genre_ids") or [])]   # animation only
                     if res:
                         im = tmdb.get(f"/{kind}/{res[0]['id']}/images", params, ttl=7 * 86400) or {}
-                        url = _best(im.get("logos"))
+                        url, lang = _best(im.get("logos"))
                         break
                 if url:
                     break
     except Exception:
-        url = ""
-    _store(row, url)
+        url, lang = "", ""
+    if url:                              # download now, so the slide shows it at once
+        try:
+            from core.image_cache import download_image
+            download_image(url)
+        except Exception:
+            pass
+    _store(row, url, lang)
     return url
 
 

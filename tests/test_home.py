@@ -259,3 +259,13 @@ def test_old_news_leaves_the_spotlight(db):
     assert any(u["id"] == lid for u in up_next.library_updates(db))
     later = time.time() + 11 * 86400
     assert not any(u["id"] == lid for u in up_next.library_updates(db, now=later))
+
+
+def test_logo_language_rules():
+    from core.title_art import _best
+    logos = [{"iso_639_1": "pt", "file_path": "/pt.png", "vote_average": 9},
+             {"iso_639_1": None, "file_path": "/none.png"}, {"iso_639_1": "en", "file_path": "/en.png"}]
+    assert _best(logos)[1] == "en"                                  # English first
+    url, lang = _best([l for l in logos if l["iso_639_1"] != "en"])
+    assert url.endswith("/none.png") and lang == ""                 # untagged -> real title shown under it
+    assert _best([logos[0]]) == ("", "")                            # never another language
