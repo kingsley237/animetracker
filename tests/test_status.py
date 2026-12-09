@@ -254,3 +254,19 @@ def test_new_tv_season_after_finishing_goes_to_watchlist(db):
     assert db.get_anime_by_id(lid)["watch_status"] == "planned"
     w = add_anime(db, "Still watching", "watching", media_type="tv")
     assert not season_confirmed(db, w)                         # only finished shows move
+
+
+def test_sequel_wording_is_honest_about_timing():
+    import time
+    from core.notification_service import new_season_copy
+    now, day = time.time(), 86400
+    old = new_season_copy({"phase": "complete", "prequel": {"title": "S1", "source": "completed"},
+                           "sequel": {"title": "S2", "format": "TV", "episodes": 12, "season_year": 2021,
+                                      "end_ts": now - 900 * day}})
+    assert "already out" in old[0] and "(2021)" in old[1] and "now" not in old[0].lower()
+    new = new_season_copy({"phase": "complete", "prequel": {"title": "S1", "source": "completed"},
+                           "sequel": {"title": "S3", "format": "TV", "episodes": 12, "end_ts": now - 3 * day}})
+    assert new[0] == "New season out now"
+    movie = new_season_copy({"phase": "complete", "prequel": {"title": "S1", "source": "completed"},
+                             "sequel": {"title": "The Movie", "format": "MOVIE", "end_ts": now - 400 * day}})
+    assert "movie" in movie[0] and "season" not in movie[0]

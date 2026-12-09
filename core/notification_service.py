@@ -77,6 +77,7 @@ def build_new_season_payload(sequel: Dict, prequel: Dict) -> Dict:
             "season": sequel.get("season") or "",
             "season_year": sequel.get("seasonYear"),
             "start_ts": _date_ts(sequel.get("startDate")),
+            "end_ts": _date_ts(sequel.get("endDate")),
             "start_exact": bool((sequel.get("startDate") or {}).get("day")),
             "start_label": fuzzy_date_label(sequel.get("startDate")),
             "next_airing_at": nae.get("airingAt"),
@@ -95,28 +96,55 @@ def build_new_season_payload(sequel: Dict, prequel: Dict) -> Dict:
     }
 
 
+def what_it_is(seq: Dict) -> str:
+    """'season' | 'movie' | 'special' - so the wording says what it really is."""
+    fmt = (seq.get("format") or "").upper()
+    if fmt == "MOVIE":
+        return "movie"
+    if fmt in ("SPECIAL", "OVA"):
+        return "special"
+    return "season"
+
+
+def is_recent(seq: Dict, phase: str, days: int = 30) -> bool:
+    """Did this actually just happen? (not: you just added the prequel)"""
+    now = datetime.now().timestamp()
+    ts = seq.get("end_ts") if phase == "complete" else seq.get("start_ts")
+    return bool(ts) and 0 <= now - float(ts) < days * 86400
+
+
 def new_season_copy(payload: Dict) -> tuple:
-    """(title, message) for plain-text surfaces and the DB record."""
+    """(title, message) for plain-text surfaces and the DB record. Honest about
+    timing: "out now" only when it really just came out; a sequel that's been
+    out for a while is "already out" (with its year)."""
     phase = payload.get("phase")
     seq = payload.get("sequel") or {}
     pre = payload.get("prequel") or {}
     name, pname = seq.get("title", "A new season"), pre.get("title", "an anime")
+    kind = what_it_is(seq)
+    Kind = {"season": "New season", "movie": "New movie", "special": "New special"}[kind]
+    year = seq.get("season_year")
     if phase == "announced":
         when = ""
         if seq.get("start_label"):
             when = " - premieres " + seq["start_label"]
         elif seq.get("season") and seq.get("season_year"):
             when = f" - {seq['season'].title()} {seq['season_year']}"
-        title, msg = "New season announced", f"{name} was announced{when}."
+        title, msg = f"{Kind} announced", f"{name} was announced{when}."
     elif phase == "airing":
-        title, msg = "New season is airing", f"{name} is airing now."
+        if is_recent(seq, phase):
+            title, msg = f"{Kind} is airing", f"{name} started airing recently."
+        else:
+            title, msg = f"There's more: the {kind} is airing", f"{name} is currently airing."
     else:
         eps = seq.get("episodes")
-        title = "New season available"
-        if seq.get("format") == "MOVIE":
-            msg = f"{name} is out now."
+        if is_recent(seq, phase):
+            title = f"{Kind} out now"
+            msg = f"{name} just finished" + (f" - all {eps} episodes are out." if eps and kind != "movie" else ".")
         else:
-            msg = f"{name} is fully out" + (f" - all {eps} episodes." if eps else ".")
+            title = f"There's more: the {kind} is already out"
+            msg = (f"{name}" + (f" ({year})" if year else "") + " is already out"
+                   + (f" - {eps} episodes, ready to watch." if eps and kind != "movie" else " - ready to watch."))
     if pre.get("source") == "dropped":
         at = pre.get("last_episode")
         msg += f" You dropped {pname}" + (f" at ep {at}" if at else "") + " - maybe give it another shot?"
