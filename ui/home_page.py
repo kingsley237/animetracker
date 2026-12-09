@@ -226,7 +226,7 @@ class _Spotlight(QWidget, _Img):
             b.setVisible(bool(spec))
             if spec:
                 b.setText(spec[0])
-        self.btn1.setStyleSheet(f"QPushButton#spotPrimary{{background:{color};color:#0b0d12;border:none;"
+        self.btn1.setStyleSheet(f"QPushButton#spotPrimary{{background:{sl.get('accent') or color};color:#0b0d12;border:none;"
                                 "border-radius:11px;padding:0 20px;font-size:13px;font-weight:800;}}")
         many = len(self.slides) > 1
         self.prev.setVisible(many)
@@ -1100,12 +1100,10 @@ class HomePage(QWidget):
             shown = {s.get("key") for s in getattr(self.hero, "slides", [])}
             if any(f"ev-{e['id']}" not in shown for e in evs):
                 keep = False                       # an event just arrived: lead with it
-        slides = self._rest_stale(slides)
         self.hero.setVisible(bool(slides))
         self.hero_empty.setVisible(not slides)
         if slides:
-            self.hero.on_shown = self._note_shown
-            self.hero.set_slides(slides, keep=keep, start_after=self._last_shown())
+            self.hero.set_slides(slides, keep=keep)
 
     # ── spotlight freshness: nothing camps at the front ─────────────────────
 
@@ -1199,6 +1197,35 @@ class HomePage(QWidget):
         t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", text or "")).strip()
         return t if len(t) < 190 else t[:185].rsplit(" ", 1)[0] + "…"
 
+    _logo_wait: set = set()
+
+    def _with_identity(self, sl: Dict, row: Optional[Dict]) -> Dict:
+        """The title's own look: its official logo instead of plain text, and its
+        signature colour on the buttons (looked up once, cached for a month)."""
+        if not row:
+            return sl
+        from core import title_art
+        acc = title_art.accent(row)
+        if acc:
+            sl["accent"] = acc
+        logo = title_art.cached_logo(row)
+        if logo:
+            sl.setdefault("logo", logo)
+        elif logo is None:
+            key = title_art._key(row)
+            if key not in HomePage._logo_wait:
+                HomePage._logo_wait.add(key)
+                w = Worker(title_art.fetch_logo, dict(row))
+
+                def done(url, key=key):
+                    HomePage._logo_wait.discard(key)
+                    from PyQt6 import sip
+                    if url and not sip.isdeleted(self) and getattr(self, "_updates", None) is not None:
+                        self._render_spotlight(keep=True)
+                w.signals.result.connect(done)
+                run_worker(w)
+        return sl
+
     def _with_watch(self, sl: Dict, row: Optional[Dict]) -> Dict:
         """Add "▶ Watch Ep 7 · Telegram" when the title has quick links and
         something to watch."""
@@ -1207,7 +1234,7 @@ class HomePage(QWidget):
             act = hero_action(self.db, row)
             if act:
                 sl["watch"] = act
-        return sl
+        return self._with_identity(sl, row)
 
     def _update_slide(self, u: Dict) -> Dict:
         row, kind = u["row"], u["update"]
@@ -1337,11 +1364,17 @@ class HomePage(QWidget):
         kind = {"anime": "Anime", "tv": "TV show", "movie": "Movie"}[h["media_type"]]
         bits = [kind] + ([str(h["year"])] if h.get("year") else []) + \
             ([f"★ {h['score'] / 10:.1f}"] if h.get("score") else [])
-        return {"kind": "pick", "key": f"k{h['media_type']}{h['provider_id']}", "badge": "FOR YOU",
+        return self._with_identity({
+                "kind": "pick", "key": f"k{h['media_type']}{h['provider_id']}", "badge": "FOR YOU",
                 "media": h["media_type"], "title": h.get("title") or "", "img": img,
                 "reason": h.get("reason") or "", "line": "   ·   ".join(bits),
                 "blurb": self._blurb(h.get("overview")), "progress": None,
-                "primary": ("Preview && add", lambda h=h: self.open_pick.emit(h))}
+                "primary": ("Preview && add", lambda h=h: self.open_pick.emit(h))},
+                {"media_type": h["media_type"], "title": h.get("title") or "",
+                 "romaji_title": h.get("title") or "", "english_title": h.get("title") or "",
+                 "tmdb_id": h.get("provider_id") if h["media_type"] in ("tv", "movie") else None,
+                 "cover_color": ((raw.get("coverImage") or {}).get("color") or "") if h["media_type"] == "anime" else "",
+                 "format": raw.get("format") or ""})
 
     def _fallback_hero(self, up: List[Dict]) -> Optional[Dict]:
         mine = [u for u in up if u["media"] in ("anime", "tv")

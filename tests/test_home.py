@@ -248,21 +248,14 @@ def test_this_week_popover_per_library(qapp, db, monkeypatch):
     page.close()
 
 
-def test_spotlight_rests_what_you_keep_skipping(qapp, db):
-    from ui.home_page import HomePage
-    page = HomePage(db)
-    slides = [{"key": "stuck", "kind": "update"}, {"key": "fresh", "kind": "update"},
-              {"key": "ev-x", "kind": "event"}]
-    for _ in range(6):
-        page._note_shown("stuck")
-        seen = page._seen()
-        seen["stuck"][2] -= 120                      # views a few minutes apart
-        from core.app_settings import app_settings
-        import json
-        app_settings().setValue(page._SEEN_KEY, json.dumps(seen))
-    page._note_shown("ev-x")
-    order = [s["key"] for s in page._rest_stale(slides)]
-    assert order == ["fresh", "ev-x", "stuck"]       # seen 6x without action: steps back
-    assert page._last_shown() == "ev-x"              # Home resumes after the last one seen
-    page.deleteLater()
-    pump(20)
+
+def test_old_news_leaves_the_spotlight(db):
+    import time
+    from core import up_next
+    from tests.conftest import add_anime
+    lid = add_anime(db, "Ray Gunn", "planned", media_type="movie", status="NOT_YET_RELEASED")
+    db.upsert_notification({"fingerprint": "t1", "kind": "upcoming_trailer", "anime_id": lid,
+                            "title": "New trailer is out", "message": "x", "payload": {}})
+    assert any(u["id"] == lid for u in up_next.library_updates(db))
+    later = time.time() + 11 * 86400
+    assert not any(u["id"] == lid for u in up_next.library_updates(db, now=later))

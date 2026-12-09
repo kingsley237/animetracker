@@ -195,7 +195,12 @@ def library_updates(db, now: Optional[float] = None) -> List[Dict]:
     seen = {o["id"] for o in out}
     for kind, badge in (("new_season", "NEW SEASON"), ("tv_new_season", "NEW SEASON"),
                         ("upcoming_trailer", "NEW TRAILER")):
+        # news is news for a while, then it's just part of your library: a trailer
+        # alert that's never dismissed used to sit in the spotlight forever
+        keep_days = 10 if kind == "upcoming_trailer" else 21
         for n in db.get_active_notifications(kind):
+            if now - float(n.get("first_seen") or now) > keep_days * DAY:
+                continue
             aid = n.get("anime_id")
             r = db.get_anime_by_id(aid) if aid else None
             if not r or aid in seen:
