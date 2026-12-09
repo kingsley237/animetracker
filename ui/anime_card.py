@@ -390,19 +390,13 @@ class AnimeCard(QFrame):
 
         # Hover quick action: mark the next episode watched
         self._quick = None
-        self.quick_btn = QPushButton("✓", self)
-        self.quick_btn.setObjectName("cardQuickTick")
-        self.quick_btn.setFixedSize(34, 34)
-        self.quick_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.quick_btn.move(self.CARD_WIDTH - 44, 10)
-        self.quick_btn.clicked.connect(self._do_quick)
-        self.quick_btn.setVisible(False)
+        # The ✓ button and the rating bar are made on first hover: most cards are
+        # never hovered, and every widget alive makes theme switches slower.
+        self._quick_btn_w = None
+        self._quick_tip = ""
 
         # Hover: rate it right here (overall), or the episode you just ticked
-        from ui.quick_rate import RatePill
-        self.rate_pill = RatePill("Rate", None, self)
-        self.rate_pill.rated.connect(self._on_pill_rated)
-        self.rate_pill.setVisible(False)
+        self._rate_pill_w = None
         self._rate_ep = None                 # ("anime", n) | ("tv", s, e) while inviting an episode rating
         self._rate_ep_timer = None
 
@@ -411,6 +405,30 @@ class AnimeCard(QFrame):
         self._border_overlay.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
         self._border_overlay.move(0, 0)
         self._border_overlay.raise_()
+
+    @property
+    def quick_btn(self):
+        if self._quick_btn_w is None:
+            b = QPushButton("✓", self)
+            b.setObjectName("cardQuickTick")
+            b.setFixedSize(34, 34)
+            b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            b.move(self.CARD_WIDTH - 44, 10)
+            b.clicked.connect(self._do_quick)
+            b.setToolTip(self._quick_tip)
+            b.setVisible(False)
+            self._quick_btn_w = b
+        return self._quick_btn_w
+
+    @property
+    def rate_pill(self):
+        if self._rate_pill_w is None:
+            from ui.quick_rate import RatePill
+            pill = RatePill("Rate", None, self)
+            pill.rated.connect(self._on_pill_rated)
+            pill.setVisible(False)
+            self._rate_pill_w = pill
+        return self._rate_pill_w
 
     def _apply_rounded_mask(self):
         """Clip all card content to rounded corners (card owns the radius)."""
@@ -488,7 +506,7 @@ class AnimeCard(QFrame):
 
     def update_data(self, anime: Dict[str, Any]):
         self._anime = anime
-        if hasattr(self, "rate_pill"):
+        if hasattr(self, "_rate_pill_w"):
             from PyQt6.QtCore import QTimer
             QTimer.singleShot(0, self._refresh_rate_badge_safe)
         self._update_data(anime)
@@ -1048,7 +1066,9 @@ class AnimeCard(QFrame):
         if self._quick:
             label = (f"S{self._quick[1]:02d}E{self._quick[2]:02d}" if self._quick[0] == "tv"
                      else f"Episode {self._quick[1] + (anime.get('episode_offset') or 0)}")
-            self.quick_btn.setToolTip(f"Mark {label} watched")
+            self._quick_tip = f"Mark {label} watched"
+            if self._quick_btn_w is not None:
+                self._quick_btn_w.setToolTip(self._quick_tip)
 
     # ── rating from the card ─────────────────────────────────────────────────
 
@@ -1060,7 +1080,11 @@ class AnimeCard(QFrame):
 
     def _refresh_rate_badge(self):
         """Finished but not rated yet: a small ☆ Rate reminder on the card."""
+        show = (self._anime.get("watch_status") == "completed" and self._ratable()
+                and not self.db.get_overall_rating(self.anime_id))
         lbl = getattr(self, "rate_badge", None)
+        if lbl is None and not show:
+            return                                   # only cards that need it get one
         if lbl is None:
             from PyQt6.QtWidgets import QLabel
             lbl = self.rate_badge = QLabel("☆ Rate", self)
@@ -1069,8 +1093,6 @@ class AnimeCard(QFrame):
             lbl.setToolTip("You finished it — hover the card to rate it")
             lbl.adjustSize()
             lbl.move(self.CARD_WIDTH - lbl.width() - 10, 12)
-        show = (self._anime.get("watch_status") == "completed" and self._ratable()
-                and not self.db.get_overall_rating(self.anime_id))
         lbl.setVisible(show)
         if show:
             lbl.raise_()
@@ -1168,9 +1190,10 @@ class AnimeCard(QFrame):
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.quick_btn.setVisible(False)
-        if not self._rate_ep:
-            self.rate_pill.setVisible(False)
+        if self._quick_btn_w is not None:
+            self._quick_btn_w.setVisible(False)
+        if not self._rate_ep and self._rate_pill_w is not None:
+            self._rate_pill_w.setVisible(False)
         if getattr(self, "_cover_faded", None) is not None:
             self.cover_label.setPixmap(self._cover_faded)
         self.setProperty("hovered", "false")

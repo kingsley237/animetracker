@@ -344,6 +344,16 @@ class NewSeasonSpotlight(QFrame):
         dropped = pre.get("source") == "dropped"
 
         text, accent, badge_bg = _PHASES.get(phase, _PHASES["announced"])
+        from core.notification_service import is_recent, what_it_is
+        kind = what_it_is(seq).upper()
+        if phase == "announced":
+            text = f"{kind} ANNOUNCED"
+        elif is_recent(seq, phase):
+            text = f"NEW {kind} · " + ("AIRING" if phase == "airing" else "OUT NOW")
+        else:                                  # it's been out a while: say so
+            year = seq.get("season_year")
+            text = f"{'SEQUEL' if kind == 'SEASON' else kind} · " + (
+                "AIRING" if phase == "airing" else "ALREADY OUT" + (f" ({year})" if year else ""))
         if dropped:
             text = "FROM YOUR DROPPED · " + text.split(" · ")[-1]
         self._accent = accent
@@ -500,21 +510,23 @@ class NewSeasonSpotlight(QFrame):
             self._actions.addWidget(b)
             return b
 
+        # Always a way to add it, to the list that fits: aired -> Watching (or
+        # Plan to watch for later); not out yet -> Plan to watch.
         if phase == "announced":
-            btn("＋  Plan to Watch", "primaryBtn",
+            btn("＋  Plan to watch", "primaryBtn",
                 lambda: self.add_requested.emit(nid, "planned"),
-                "Add to your library as Plan to Watch")
-        elif phase == "airing":
-            btn("＋  Start Watching", "primaryBtn",
-                lambda: self.add_requested.emit(nid, "watching"),
-                "Add to your library as Watching")
+                "Add it to Plan to watch - you'll hear when it starts")
         else:
-            btn("View Details", "primaryBtn", lambda: self._open_details(seq))
+            btn("＋  Start watching", "primaryBtn",
+                lambda: self.add_requested.emit(nid, "watching"),
+                "Add it to Watching")
+            btn("＋  Plan to watch", "secondaryBtn",
+                lambda: self.add_requested.emit(nid, "planned"),
+                "Add it to Plan to watch, for later")
 
         if seq.get("trailer_id") and seq.get("trailer_site") in ("youtube", "dailymotion"):
             btn("▶  Trailer", "secondaryBtn", lambda: self._open_trailer(seq))
-        if phase != "complete":
-            btn("Details", "secondaryBtn", lambda: self._open_details(seq))
+        btn("Details", "secondaryBtn", lambda: self._open_details(seq))
 
         self._actions.addStretch()
         more = QPushButton("•••")

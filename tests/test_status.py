@@ -35,10 +35,15 @@ def test_running_tv_can_be_finished_and_reopens(db, monkeypatch):
     assert db.get_anime_by_id(lid)["watch_status"] == "completed"
     assert db.tv_progress(lid)["unwatched_aired"] == 0
     assert not reopen_if_new_episodes(db, lid)                    # nothing new yet
+    db.save_tv_episodes(lid, [{"season_number": 1, "episode_number": 4, "name": "Next week's",
+                               "air_date": _d(-1), "runtime": 50}])
+    assert reopen_if_new_episodes(db, lid) == "watching"      # same season: you were caught up
+    assert db.get_anime_by_id(lid)["watch_status"] == "watching"
+    apply(db, db.get_anime_by_id(lid), "completed")
     db.save_tv_episodes(lid, [{"season_number": 2, "episode_number": 1, "name": "New",
                                "air_date": _d(-1), "runtime": 50}])
-    assert reopen_if_new_episodes(db, lid)
-    assert db.get_anime_by_id(lid)["watch_status"] == "watching"
+    assert reopen_if_new_episodes(db, lid) == "planned"       # a whole new season: Watchlist, you decide
+    assert db.get_anime_by_id(lid)["watch_status"] == "planned"
 
 
 def test_unaired_tv_only_watchlist(db, monkeypatch):
@@ -210,3 +215,58 @@ def test_auto_complete_toast_and_undo_in_window(qapp, db, monkeypatch):
     win.close()
     win.deleteLater()
     pump(50)
+
+
+
+def test_your_status_choice_sticks(db):
+    """Watching / Plan to watch on something already fully watched (a rewatch,
+    or a show with more to come) is never auto-completed back."""
+    from core.status_rules import apply, auto_complete, sweep
+    aid = add_anime(db, "Binge", "completed", total_episodes=2)
+    for n in (1, 2):
+        db.set_episode_watched(aid, n, True)
+    apply(db, db.get_anime_by_id(aid), "watching")
+    assert auto_complete(db, aid) is None and sweep(db) == []
+    assert db.get_anime_by_id(aid)["watch_status"] == "watching"
+    pid = add_anime(db, "Plan", "completed", total_episodes=2)
+    for n in (1, 2):
+        db.set_episode_watched(pid, n, True)
+    apply(db, db.get_anime_by_id(pid), "planned")
+    assert auto_complete(db, pid) is None
+    assert db.get_anime_by_id(pid)["watch_status"] == "planned"
+
+
+def test_finished_airing_moves_nothing(db):
+    from core.notification_service import NotificationService
+    w = add_anime(db, "Watching ended", "watching", status="FINISHED", total_episodes=12)
+    db.set_episode_watched(w, 1, True)
+    p = add_anime(db, "Planned ended", "planned", status="FINISHED", total_episodes=12)
+    db.set_episode_watched(p, 1, True)
+    z = add_anime(db, "Watching unstarted", "watching", status="FINISHED", total_episodes=12)
+    NotificationService(db).scan()
+    assert [db.get_anime_by_id(i)["watch_status"] for i in (w, p, z)] == ["watching", "planned", "watching"]
+
+
+def test_new_tv_season_after_finishing_goes_to_watchlist(db):
+    from core.status_rules import season_confirmed
+    lid = add_anime(db, "Show", "completed", media_type="tv", status="RELEASING")
+    assert season_confirmed(db, lid)
+    assert db.get_anime_by_id(lid)["watch_status"] == "planned"
+    w = add_anime(db, "Still watching", "watching", media_type="tv")
+    assert not season_confirmed(db, w)                         # only finished shows move
+
+
+def test_sequel_wording_is_honest_about_timing():
+    import time
+    from core.notification_service import new_season_copy
+    now, day = time.time(), 86400
+    old = new_season_copy({"phase": "complete", "prequel": {"title": "S1", "source": "completed"},
+                           "sequel": {"title": "S2", "format": "TV", "episodes": 12, "season_year": 2021,
+                                      "end_ts": now - 900 * day}})
+    assert "already out" in old[0] and "(2021)" in old[1] and "now" not in old[0].lower()
+    new = new_season_copy({"phase": "complete", "prequel": {"title": "S1", "source": "completed"},
+                           "sequel": {"title": "S3", "format": "TV", "episodes": 12, "end_ts": now - 3 * day}})
+    assert new[0] == "New season out now"
+    movie = new_season_copy({"phase": "complete", "prequel": {"title": "S1", "source": "completed"},
+                             "sequel": {"title": "The Movie", "format": "MOVIE", "end_ts": now - 400 * day}})
+    assert "movie" in movie[0] and "season" not in movie[0]
