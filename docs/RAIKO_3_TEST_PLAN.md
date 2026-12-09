@@ -226,3 +226,11 @@ meantime, it doesn't understand movies).
 - [ ] Finish a title → "How was it?" popup (Later skips); next day, a reminder toast if recent finishes are unrated
 - [ ] Settings → Appearance → Event themes: every event, grouped (Holidays, Seasons, Anime world, Film & TV); Lunar New Year off unless switched on
 - [ ] Previews: `--date 2027-07-22` (One Piece Day + Comic-Con), `--date 2027-12-18` (Jump Festa), `--date 2027-02-13` (Valentine's)
+
+## 3.4 — your status choices stick, seasons, spotlight rotation
+- [ ] Move a finished anime / TV show / movie you've fully watched to Watching or Plan to watch → it stays there (wait 5+ minutes, restart Raikō)
+- [ ] A finished-airing anime in Watching (binge) is never moved to Completed until you've watched every episode
+- [ ] TV: finish a show; when a new season is confirmed it moves to Watchlist with a notification (Open · Keep in Completed)
+- [ ] TV: when that season premieres → "Season N is out" with ▶ Start watching · Open · Later · Dismiss
+- [ ] Anime: finish one whose next season gets a premiere date → it's added to Plan to watch (toast with Undo); when it airs → "▶ Start watching"
+- [ ] Home spotlight: leave Home and come back → it continues from the next slide; something you keep skipping steps back after a few views

@@ -717,6 +717,8 @@ class DetailPanel(QWidget):
     def _planned_move_to_watching(self, aid: int):
         if not self._anime or self._anime["id"] != aid:
             return
+        from core.status_rules import respect_choice
+        respect_choice(aid)
         self.db.update_anime(aid, {"watch_status": "watching"})
         self._anime["watch_status"] = "watching"
         self.watch_status_changed.emit(aid, "watching")

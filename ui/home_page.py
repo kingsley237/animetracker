@@ -175,17 +175,27 @@ class _Spotlight(QWidget, _Img):
     def item(self) -> Optional[Dict]:
         return self.slides[self.idx].get("item") if self.slides else None
 
-    def set_slides(self, slides: List[Dict], keep: bool = False):
+    on_shown = None                      # callback(key): a slide was actually shown
+
+    def set_slides(self, slides: List[Dict], keep: bool = False, start_after: str = ""):
         cur = self.slides[self.idx].get("key") if (keep and self.slides) else None
         self.slides = slides
-        idx = next((k for k, sl in enumerate(slides) if cur and sl.get("key") == cur), 0)
-        self.show_slide(idx)
+        idx = next((k for k, sl in enumerate(slides) if cur and sl.get("key") == cur), None)
+        if idx is None and start_after:
+            # back on Home: carry on after the slide you saw last, not from the top
+            last = next((k for k, sl in enumerate(slides) if sl.get("key") == start_after), None)
+            idx = (last + 1) % len(slides) if last is not None else 0
+            if slides and slides[0].get("kind") == "event":
+                idx = 0                  # an event on today still leads
+        self.show_slide(idx or 0)
 
     def show_slide(self, idx: int):
         if not self.slides:
             return
         self.idx = idx % len(self.slides)
         sl = self.slides[self.idx]
+        if self.on_shown and self.isVisible():
+            self.on_shown(sl.get("key") or "")
         tag, color = LIB[sl["media"]]
         self._color = color
         pick = sl["kind"] == "pick"
@@ -1090,10 +1100,62 @@ class HomePage(QWidget):
             shown = {s.get("key") for s in getattr(self.hero, "slides", [])}
             if any(f"ev-{e['id']}" not in shown for e in evs):
                 keep = False                       # an event just arrived: lead with it
+        slides = self._rest_stale(slides)
         self.hero.setVisible(bool(slides))
         self.hero_empty.setVisible(not slides)
         if slides:
-            self.hero.set_slides(slides, keep=keep)
+            self.hero.on_shown = self._note_shown
+            self.hero.set_slides(slides, keep=keep, start_after=self._last_shown())
+
+    # ── spotlight freshness: nothing camps at the front ─────────────────────
+
+    _SEEN_KEY = "spotlight_seen"
+
+    def _seen(self) -> Dict:
+        import json
+        from core.app_settings import app_settings
+        try:
+            return json.loads(str(app_settings().value(self._SEEN_KEY, "") or "{}"))
+        except ValueError:
+            return {}
+
+    def _note_shown(self, key: str):
+        """Count a view (once a minute at most) and remember the last slide shown."""
+        if not key:
+            return
+        import json
+        import time as _t
+        from core.app_settings import app_settings
+        seen = self._seen()
+        now = _t.time()
+        n, first, last = seen.get(key, [0, now, 0])
+        if now - first > 3 * 86400:
+            n, first = 0, now                      # a fresh 3-day window
+        if now - last > 60:
+            n += 1
+        seen[key] = [n, first, now]
+        seen = {k: v for k, v in seen.items() if now - v[2] < 7 * 86400}
+        st = app_settings()
+        st.setValue(self._SEEN_KEY, json.dumps(seen))
+        st.setValue("spotlight_last", key)
+
+    def _last_shown(self) -> str:
+        from core.app_settings import app_settings
+        return str(app_settings().value("spotlight_last", "") or "")
+
+    def _rest_stale(self, slides: List[Dict]) -> List[Dict]:
+        """Seen 6+ times in 3 days without you acting on it: step behind the
+        fresh slides for a day (still there, just not up front). Events and
+        episodes out less than a day keep their place."""
+        import time as _t
+        seen, now = self._seen(), _t.time()
+
+        def stale(sl):
+            if sl.get("kind") == "event" or sl.get("fresh"):
+                return False
+            n, first, _last = seen.get(sl.get("key") or "", [0, now, 0])
+            return n >= 6 and now - first < 3 * 86400
+        return [s for s in slides if not stale(s)] + [s for s in slides if stale(s)]
 
     # A new mix every few hours and every app start; recently shown picks rest.
     _ROTATE_EVERY = 4 * 3600

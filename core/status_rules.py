@@ -140,6 +140,8 @@ def apply(db, row: Dict, key: str) -> str:
     name = _name(row)
     label = LABELS[media][key]
     upd: Dict = {"watch_status": key}
+    if key in ("watching", "planned"):
+        respect_choice(lid)          # you chose this: don't auto-complete it back
     if key != "completed":
         upd["completed_at"] = None
     else:
@@ -162,18 +164,37 @@ def apply(db, row: Dict, key: str) -> str:
     return f"'{name}' moved to {label}."
 
 
-def reopen_if_new_episodes(db, lib_id: int) -> bool:
-    """A TV show marked Finished while still running goes back to Watching
-    when new episodes air. Returns True when it moved."""
+def reopen_if_new_episodes(db, lib_id: int):
+    """A TV show marked Finished while still running: new episodes of the
+    season you were on bring it back to Watching (you were caught up). A whole
+    new season goes to the Watchlist instead - you decide when to start it
+    (a notification asks). Returns "watching" | "planned" | False."""
     row = db.get_anime_by_id(lib_id) or {}
     if _media(row) != "tv" or row.get("watch_status") != "completed":
         return False
     if (row.get("status") or "") not in ("RELEASING", "HIATUS"):
         return False
-    if db.tv_progress(lib_id)["unwatched_aired"] > 0:
-        db.update_anime(lib_id, {"watch_status": "watching", "completed_at": None})
-        return True
-    return False
+    if db.tv_progress(lib_id)["unwatched_aired"] <= 0:
+        return False
+    eps = [e for e in db.get_tv_episodes(lib_id) if (e.get("season_number") or 0) > 0]
+    seen = max((e["season_number"] for e in eps if e.get("watched")), default=0)
+    today = time.strftime("%Y-%m-%d")
+    new = [e for e in eps if not e.get("watched") and e.get("air_date") and e["air_date"] <= today]
+    if seen and new and all(e["season_number"] > seen for e in new):
+        db.update_anime(lib_id, {"watch_status": "planned"})
+        return "planned"
+    db.update_anime(lib_id, {"watch_status": "watching", "completed_at": None})
+    return "watching"
+
+
+def season_confirmed(db, lib_id: int) -> bool:
+    """Finished a TV show and a new season was just confirmed: Watchlist until
+    it premieres. True when it moved."""
+    row = db.get_anime_by_id(lib_id) or {}
+    if _media(row) != "tv" or row.get("watch_status") != "completed":
+        return False
+    db.update_anime(lib_id, {"watch_status": "planned"})
+    return True
 
 
 # ── finishing moves a title to Completed by itself ────────────────────────────
@@ -242,6 +263,15 @@ def auto_complete(db, lib_id: int):
     db.update_anime(lib_id, {"watch_status": "completed", "completed_at": int(time.time())})
     return {"id": lib_id, "name": _name(row), "label": LABELS[media]["completed"], "prev": prev,
             "prev_label": LABELS[media][prev], "media": media}
+
+
+def respect_choice(lib_id: int):
+    """A status you set yourself (Watching / Plan to watch on something already
+    fully watched - a rewatch, or a show with more seasons coming) is final:
+    auto-complete leaves it alone until its episodes change."""
+    d = _declined()
+    if lib_id not in d:
+        _set_declined(d + [lib_id])
 
 
 def undo_auto_complete(db, moved: Dict):

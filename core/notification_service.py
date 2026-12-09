@@ -252,47 +252,12 @@ class NotificationService:
             self.db.dismiss_notification(n["id"])
 
     def _scan_finished_watching(self):
-        """A show the user is Watching has stopped airing.
-
-        - If they never started it (0 episodes watched), "Completed" would be
-          a lie — move it back to Plan to Watch instead.
-        - Otherwise move it to Completed. If they're behind on episodes it'll
-          show up flagged in the Completed list (see _scan_incomplete_completions)
-          rather than lingering in Watching forever.
-        """
-        for anime in self.db.get_all_anime(watch_status="watching"):
-            api_status = (anime.get("status") or "").upper()
-            if api_status not in ("FINISHED", "CANCELLED"):
-                continue
-            title = anime.get("english_title") or anime.get("romaji_title") or "Anime"
-            ident = anime.get("anilist_id") or anime["id"]
-            watched = self.db.get_watched_count(anime["id"])
-
-            if watched == 0:
-                self.db.update_anime(anime["id"], {"watch_status": "planned"})
-                self.db.upsert_notification({
-                    "fingerprint": f"auto-planned:{ident}:{api_status}",
-                    "kind": "auto_planned",
-                    "anime_id": anime["id"],
-                    "anilist_id": anime.get("anilist_id"),
-                    "title": "Anime finished airing",
-                    "message": (
-                        f"{title} finished airing before you started it. "
-                        "Moved to Plan to Watch."
-                    ),
-                    "payload": {"status": api_status},
-                })
-            else:
-                self.db.update_anime(anime["id"], {"watch_status": "completed"})
-                self.db.upsert_notification({
-                    "fingerprint": f"auto-completed:{ident}:{api_status}",
-                    "kind": "auto_completed",
-                    "anime_id": anime["id"],
-                    "anilist_id": anime.get("anilist_id"),
-                    "title": "Anime finished airing",
-                    "message": f"{title} has finished airing and was moved to Completed.",
-                    "payload": {"status": api_status},
-                })
+        """Retired. A show *finishing airing* says nothing about whether you
+        finished *watching* it: moving Watching titles to Completed (or back to
+        Plan to Watch) here overrode your own choices - e.g. putting a finished
+        anime in Watching to binge it. Completion now happens only when you've
+        watched every episode (core.status_rules.auto_complete, with Undo)."""
+        return
 
     def _scan_incomplete_completions(self):
         """Nag periodically about shows marked Completed with unwatched
@@ -364,32 +329,8 @@ class NotificationService:
                     "message": f"{title} is now airing. Move it to Watching when you are ready.",
                     "payload": {},
                 })
-            elif api_status in ("FINISHED", "CANCELLED"):
-                watched = self.db.get_watched_count(anime["id"])
-                if watched > 0:
-                    # They'd already started it before parking it in Planned -
-                    # mirror _scan_finished_watching and move it to Completed
-                    # instead of leaving it stuck showing stale airing info.
-                    self.db.update_anime(anime["id"], {"watch_status": "completed"})
-                    self.db.upsert_notification({
-                        "fingerprint": f"auto-completed:{ident}:{api_status}",
-                        "kind": "auto_completed",
-                        "anime_id": anime["id"],
-                        "anilist_id": anime.get("anilist_id"),
-                        "title": "Anime finished airing",
-                        "message": f"{title} has finished airing and was moved to Completed.",
-                        "payload": {"status": api_status},
-                    })
-                else:
-                    self.db.upsert_notification({
-                        "fingerprint": f"planned-ended:{ident}:{api_status}",
-                        "kind": "planned_ended",
-                        "anime_id": anime["id"],
-                        "anilist_id": anime.get("anilist_id"),
-                        "title": "Planned anime has ended",
-                        "message": f"{title} is marked {api_status.title()}. Review whether it still belongs in Planned.",
-                        "payload": {"status": api_status},
-                    })
+            # finished airing while in Plan to watch: it stays there (it's
+            # simply "Out now" in your plan) - nothing to move or nag about
 
     def _scan_upcoming_metadata(self):
         for anime in self.db.get_all_anime(watch_status="planned"):
