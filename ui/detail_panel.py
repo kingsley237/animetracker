@@ -833,7 +833,10 @@ class DetailPanel(QWidget):
     def _build_episodes(self, anime: Dict):
         for i in reversed(range(self.ep_vbox.count())):
             w = self.ep_vbox.itemAt(i).widget()
-            if w: w.setParent(None)
+            if w:
+                w.hide()                 # never un-parent a visible widget (it flashes as a window)
+                w.setParent(None)
+                w.deleteLater()
         self._ep_rows.clear()
         self.export_btn.setVisible(False)
 

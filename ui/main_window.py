@@ -1844,6 +1844,7 @@ class MainWindow(QMainWindow):
         card = self._cards.pop(anime_id, None)
         if card:
             self.grid_layout.removeWidget(card)
+            card.hide()
             card.setParent(None)
             card.deleteLater()
         has_cards = bool(self._cards)

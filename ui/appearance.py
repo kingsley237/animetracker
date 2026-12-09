@@ -294,12 +294,30 @@ class AppearancePage(QWidget):
                                  f"border:{'3px solid ' + ring if h == self.accent else '1px solid rgba(128,128,140,0.5)'};}}")
 
     def _apply(self):
+        """Mark the choice at once; restyle the app a moment later, once (quick
+        clicks through several themes only pay for the last one)."""
+        from PyQt6.QtCore import QTimer
+        self._refresh()
+        if getattr(self, "_apply_timer", None) is None:
+            self._apply_timer = QTimer(self)
+            self._apply_timer.setSingleShot(True)
+            self._apply_timer.timeout.connect(self._apply_now)
+        self._apply_timer.start(180)
+
+    def _apply_now(self):
+        from PyQt6.QtGui import QGuiApplication, QCursor
         tm = ThemeManager.get()
-        tm.save(self.tid, self.accent, self.scale)
-        tm.reapply()                     # your theme (+ any event on top, at the right intensity)
+        QGuiApplication.setOverrideCursor(QCursor(Qt.CursorShape.BusyCursor))
+        try:
+            tm.save(self.tid, self.accent, self.scale)
+            tm.reapply()                 # your theme (+ any event on top, at the right intensity)
+        finally:
+            QGuiApplication.restoreOverrideCursor()
         self._refresh()
 
     def _choose(self, tid: str):
+        if tid == self.tid:
+            return                       # already this theme: nothing to do
         self.tid = tid
         self._apply()
 
