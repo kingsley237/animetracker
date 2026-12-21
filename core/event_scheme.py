@@ -89,5 +89,10 @@ def theme_for(ev: Dict):
     style = "tonal" if ev.get("category") == "seasons" else "vibrant"
     roles = make_readable(dict(roles_for(seed_of(ev), style)))
     tid = ("show-" if ev.get("dynamic") else "event:") + str(ev["id"])
-    return Theme(tid, ev.get("name") or "Event", roles, dark=True,
-                 extra={**(ev.get("extra") or {}), "event": ev["id"], "event_level": "full"})
+    fonts = {"display": ev["font"]} if ev.get("font") else {}
+    extra = {**(ev.get("extra") or {}), "event": ev["id"], "event_level": "full"}
+    if ev.get("radius"):
+        extra["radius"] = ev["radius"]
+    if ev.get("outfit"):
+        extra["mascot"] = ev["outfit"]
+    return Theme(tid, ev.get("name") or "Event", roles, dark=True, fonts=fonts, extra=extra)

@@ -1603,8 +1603,9 @@ class MainWindow(QMainWindow):
     def _on_card_quick_watched(self, lib_id: int, what: str):
         from ui.toast import Toast
         row = self.db.get_anime_by_id(lib_id) or {}
-        Toast.show(self, f"{row.get('english_title') or row.get('romaji_title') or 'Title'}: "
-                         f"{what} watched.", kind="success")
+        from core.event_words import word
+        name = row.get('english_title') or row.get('romaji_title') or 'Title'
+        Toast.show(self, f"{name}: " + word("watched", f"{what} watched.", what=what, title=name), kind="success")
         self._update_stats_strip()
         if self.detail_panel.isVisible() and self.selected_anime_id == lib_id:
             self.detail_panel.refresh_from_db()
@@ -1649,9 +1650,11 @@ class MainWindow(QMainWindow):
     def _refresh_event_catalog(self):
         """Weekly, in the background: a newer events catalog (new events, dates)."""
         def done(updated):
+            from core import events
             if updated:
-                from core import events
                 events.reload()
+            from core.event_art import prefetch_icons
+            run_worker(Worker(prefetch_icons, list(events.EVENTS)))
         from workers.workers import Worker, run_worker
         from core.event_catalog import refresh
         w = Worker(refresh)
@@ -1750,7 +1753,9 @@ class MainWindow(QMainWindow):
             self._refresh_after_status(m["id"], "completed")
         if len(moved) == 1:
             m = moved[0]
-            msg = f"You finished “{m['name']}” — moved to {m['label']}. How was it?"
+            from core.event_words import word
+            msg = word("finished", f"You finished “{m['name']}”", title=m["name"]) + \
+                f" — moved to {m['label']}. How was it?"
         else:
             msg = f"{len(moved)} titles you'd finished were moved to Completed."
 
@@ -2415,7 +2420,9 @@ class MainWindow(QMainWindow):
         self.db.set_episode_watched(anime_id, episode, True)
         self._on_episode_changed(anime_id)
         from ui.toast import Toast
-        Toast.show(self, f"Episode {episode} marked watched.", kind="success")
+        from core.event_words import word
+        Toast.show(self, word("watched", f"Episode {episode} marked watched.", what=f"Episode {episode}", title=""),
+                   kind="success")
 
     def _set_notification_status(self, anime_id: int, status: str):
         """E.g. "Keep in Completed" on a season moved to the Watchlist."""

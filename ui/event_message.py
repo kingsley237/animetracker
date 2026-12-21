@@ -180,7 +180,7 @@ class _Card(QWidget):
         p.fillRect(top, g)
         p.restore()
         eid = self.ev["id"] if self.kind != "season" else "season"
-        draw_hero(p, QRectF(r.center().x() - 70, 12, 140, 140), t, eid)
+        draw_hero(p, QRectF(r.center().x() - 70, 12, 140, 140), t, self.ev.get("centrepiece") or eid)
         # catalog events without a hand-written letter: their own greeting and words
         words = [x for x in (self.ev.get("line"), self.ev.get("tagline")) if x]
         heading, body = LETTERS.get(eid) or (self.ev.get("greeting") or self.ev.get("name", ""),
@@ -196,7 +196,8 @@ class _Card(QWidget):
         p.setPen(accent)
         p.setFont(_font(14, True))
         p.drawText(QRectF(40, 368, r.width() - 140, 24), Qt.AlignmentFlag.AlignRight, "— The Raikō team  ✦")
-        outfit = {"christmas": "santa", "halloween": "witch", "new_year": "party"}.get(eid, "party")
+        outfit = self.ev.get("outfit") or {"christmas": "santa", "halloween": "witch",
+                                           "new_year": "party"}.get(eid, "party")
         draw_rai(p, QRectF(r.right() - 96, 344, 64, 64), t, outfit, still=self._still)
         p.setPen(QPen(_Raw(255, 255, 255, 24), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)

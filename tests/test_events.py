@@ -266,6 +266,13 @@ def test_catalog_is_data_validated_and_ruled(tmp_path, monkeypatch):
     p = tmp_path / "events.json"
     p.write_text(json.dumps(bad), encoding="utf-8")
     monkeypatch.setattr(cat, "CACHE", p)
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    k = Ed25519PrivateKey.generate()                              # downloaded catalogs must be signed
+    monkeypatch.setattr(cat, "PUBLIC_KEY", base64.b64encode(k.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode())
+    p.with_suffix(".json.sig").write_text(base64.b64encode(k.sign(p.read_bytes())).decode(), encoding="ascii")
     evs, _labels = cat.load()
     ids = {e["id"] for e in evs}
     assert "ok_one" in ids and "evil_fx" in ids and not ({"BAD ID", "no_date", "weird"} & ids)
@@ -273,3 +280,67 @@ def test_catalog_is_data_validated_and_ruled(tmp_path, monkeypatch):
     assert ok["extra"]["ambient"]["colors"] == ["#ffffff"]        # only real colours survive
     fx = next(e for e in evs if e["id"] == "evil_fx")
     assert "extra" not in fx and fx["variants"] == []             # unknown effects / themes dropped
+
+
+def test_signed_catalog_only(tmp_path, monkeypatch):
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from core import event_catalog as cat
+    k = Ed25519PrivateKey.generate()
+    pub = k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    monkeypatch.setattr(cat, "PUBLIC_KEY", base64.b64encode(pub).decode())
+    data = b'{"version": 99, "events": []}'
+    good = base64.b64encode(k.sign(data)).decode()
+    assert cat.verify(data, good)
+    assert not cat.verify(data + b" ", good)                       # tampered: rejected
+    assert not cat.verify(data, base64.b64encode(Ed25519PrivateKey.generate().sign(data)).decode())
+    p = tmp_path / "events.json"
+    p.write_bytes(data)
+    monkeypatch.setattr(cat, "CACHE", p)
+    assert not cat._cache_signed()                                  # no signature file: not used
+    p.with_suffix(".json.sig").write_text(good, encoding="ascii")
+    assert cat._cache_signed()
+
+
+def test_event_look_fields_and_words(qapp, monkeypatch):
+    from core import event_catalog as cat, events
+    from core.event_scheme import theme_for
+    from core.event_words import word
+    from ui.themes_catalog import ORDER, _EVENT_DEFS
+    ids = set(ORDER) | set(_EVENT_DEFS)
+    ok = cat._valid({"id": "x_day", "category": "anime", "when": {"fixed": [1, 1]},
+                     "look": {"font": "Bangers", "radius": 9, "words": {"add": "Add!", "hack": "no"},
+                              "icon": "fluent-emoji-flat:dragon", "centrepiece": "dragonballs",
+                              "outfit": "straw", "art": {"anilist": "21"}}}, ids)
+    assert ok["font"] == "Bangers" and ok["radius"] == 1.7 and ok["words"] == {"add": "Add!"}
+    assert ok["icon"] and ok["centrepiece"] == "dragonballs" and ok["art"] == {"anilist": 21}
+    bad = cat._valid({"id": "y_day", "category": "anime", "when": {"fixed": [1, 1]},
+                      "look": {"font": "Comic Sans", "icon": "../../etc", "centrepiece": "exec",
+                               "outfit": "nothing", "art": {"anilist": "abc"}}}, ids)
+    assert not any(k in bad for k in ("font", "icon", "centrepiece", "outfit", "art"))
+    t = theme_for(events.BY_ID["one_piece_day"])
+    assert t.fonts.get("display") == "Bangers" and t.extra.get("mascot") == "straw"
+    from ui.theme import ThemeManager
+    tm = ThemeManager.get()
+    monkeypatch.setattr(tm, "event", events.BY_ID["one_piece_day"])
+    monkeypatch.setattr(tm, "event_level", "full")
+    assert word("watched", "Ep 3 watched.", what="Ep 3") == "Ep 3 — another island cleared!"
+    assert word("nothing_here", "plain") == "plain"
+    monkeypatch.setattr(tm, "event_level", "off")
+    assert word("watched", "Ep 3 watched.", what="Ep 3") == "Ep 3 watched."
+
+
+def test_every_centrepiece_and_outfit_draws(qapp):
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter
+    from ui.decor import draw_hero, draw_rai
+    from ui.decor_events import CENTREPIECES
+    img = QImage(400, 300, QImage.Format.Format_ARGB32)
+    p = QPainter(img)
+    for name in list(CENTREPIECES) + ["tree", "pumpkin", "fireworks", "sparkle"]:
+        for t in (0.0, 1.7):
+            draw_hero(p, QRectF(0, 0, 400, 300), t, name)
+    for outfit in ("flower", "straw", "bowtie", "lantern", "santa", "witch", "party"):
+        draw_rai(p, QRectF(0, 0, 120, 120), 1.0, outfit)
+    p.end()

@@ -109,6 +109,10 @@ class EventBanner(QFrame):
             title, sub = ev["line"], ev.get("tagline") or ""
             buttons = [("Nice", True, self._keep), ("Wear its colours", False, self._full),
                        ("No decorations", False, self._off)]
+        elif level == "full" and not ev.get("variants"):
+            # one generated look (its colours, font and art): nothing to choose between
+            title, sub = ev["line"], f"Raikō is dressed for {ev['name']} until the event ends."
+            buttons = [("Keep it", True, self._keep), ("Switch back", False, self._off)]
         elif level == "full":
             title, sub = ev["line"], f"Showing the “{info(events.variant(ev))['name']}” look until the event ends."
             buttons = [("Keep it", True, self._keep), ("Switch back", False, self._off),

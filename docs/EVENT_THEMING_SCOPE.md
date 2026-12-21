@@ -1,4 +1,10 @@
-# Event theming — scope (for approval)
+# Event theming — scope
+
+> **Status (2026-12-21): phases 1, 2, 3, 4 and 6 built; phase 5 (national holidays) dropped at the user's
+> request.** Colours from Material Color Utilities; 7 bundled OFL fonts; Fluent Emoji icons (Iconify); official
+> TMDB/AniList art for title-tied events; procedural centrepieces instead of Lottie (no per-file licensing, lighter
+> CPU); Rai outfits; playful wording (Add button, watched / finished messages); Ed25519-signed remote catalog
+> (`tools/sign_events.py`, key only in secrets.local.json).
 
 **Goal:** every event changes the whole app automatically: colours, fonts,
 shapes, artwork, motion and wording. Christmas already does this because it

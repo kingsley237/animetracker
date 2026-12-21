@@ -374,7 +374,17 @@ class AppearancePage(QWidget):
                 f" – {end.strftime('%b')} {end.day}" if end != start else "")
                     + ("  ·  on now" if on_now else "")
                     + ("  ·  off unless you switch it on" if ev.get("default") == "off" else ""))
-            name = QLabel(f"{ev['emoji']}  <b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
+            from core.event_art import icon_path
+            ip = icon_path(ev.get("icon") or "")
+            if ip:
+                from PyQt6.QtGui import QIcon
+                ic = QLabel()
+                ic.setPixmap(QIcon(str(ip)).pixmap(22, 22))
+                ic.setFixedSize(24, 24)
+                h.addWidget(ic)
+                name = QLabel(f"<b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
+            else:
+                name = QLabel(f"{ev['emoji']}  <b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
             name.setObjectName("settingsValueText")
             h.addWidget(name, 1)
             lvl = QComboBox()
