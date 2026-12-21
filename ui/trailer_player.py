@@ -192,11 +192,12 @@ class TrailerDialog(QDialog):
         settings.setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
 
-        self._view.page().profile().setHttpUserAgent(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/120.0.0.0 Safari/537.36"
-        )
+        # Look like the Chrome this engine really is. A made-up, older Chrome
+        # version made YouTube send streams the engine can't decode, and videos
+        # stopped part-way (player error 5). Only the "QtWebEngine" tag goes.
+        import re as _re
+        prof = self._view.page().profile()
+        prof.setHttpUserAgent(_re.sub(r" ?QtWebEngine/[0-9.]+", "", prof.httpUserAgent()))
         self._view.page().fullScreenRequested.connect(lambda req: req.accept())
         self._view.loadFinished.connect(self._on_load_finished)
 
