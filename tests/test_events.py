@@ -111,7 +111,7 @@ def test_event_spotlight_slides_and_centrepieces(qapp, db, monkeypatch):
         decor.draw_hero(p, QRectF(0, 0, 400, 300), 1.3, eid)           # every centrepiece paints
     p.end()
     season = events.active(__import__("datetime").date(2026, 10, 3))
-    assert season["category"] == "anime" and events.intensity(season, "raiko_night") == "decorations"
+    assert season["category"] == "anime" and events.intensity(season, "raiko_night") == "full" and events.intensity(season, "sakura_dawn") == "decorations"
     page.deleteLater()
     pump(20)
 

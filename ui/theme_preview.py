@@ -206,7 +206,23 @@ class ThemePreview(QObject):
             return
         self._done = True
         tm = ThemeManager.get()
-        if apply:
+        ev_msg = ""
+        if apply and info(self.tid).get("event"):
+            # an event look is for the event's days only: set the event to its full
+            # theme - your own theme stays saved and comes back when it ends
+            from core import events
+            eid = self.tid.split(":", 1)[1] if self.tid.startswith("event:") else next(
+                (e["id"] for e in events.EVENTS if self.tid in (e.get("variants") or [])), "")
+            ev = events.BY_ID.get(eid)
+            if ev:
+                if self.tid in (ev.get("variants") or []):
+                    events.set_variant(ev, self.tid)
+                events.set_setting(eid, "full")
+                ev_msg = f"{ev['name']} will use this full look during the event."
+            theme, scale = self._before
+            tm.apply(theme, scale)
+            tm.reapply()
+        elif apply:
             tm.save(self.tid, self.accent, tm.font_scale)
         else:
             theme, scale = self._before
@@ -221,6 +237,6 @@ class ThemePreview(QObject):
         if hasattr(self.win, "_close_detail_panel"):
             self.win._close_detail_panel()
         from ui.toast import Toast
-        Toast.show(self.win, f"{info(self.tid)['name']} is on — change it any time in Settings → Appearance."
-                   if apply else "Preview closed — nothing changed.", kind="success" if apply else "info")
+        Toast.show(self.win, ev_msg or (f"{info(self.tid)['name']} is on — change it any time in Settings → Appearance."
+                   if apply else "Preview closed — nothing changed."), kind="success" if apply else "info")
         self.finished.emit(apply)

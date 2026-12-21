@@ -395,11 +395,12 @@ class AppearancePage(QWidget):
             pv = QPushButton("Preview")
             pv.setObjectName("secondaryBtn")
             pv.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            pv.clicked.connect(lambda _=False, c=look: self.preview_requested.emit(c.currentData(), ""))
+            pv.clicked.connect(lambda _=False, c=look, e=ev: self.preview_requested.emit(
+                c.currentData() if e["variants"] else f"event:{e['id']}", ""))
+            pv.setToolTip("See this event's full theme")
             h.addWidget(pv)
             if not ev["variants"]:          # hide only once parented: never flashes as its own window
-                look.hide()
-                pv.hide()
+                look.hide()                 # (one generated look - Preview still shows it)
             lay.addWidget(fr)
             self.event_rows[ev["id"]] = (lvl, look)
         for live in events.LIVE:

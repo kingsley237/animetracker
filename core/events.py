@@ -245,8 +245,8 @@ def intensity(ev: Dict, user_theme_id: str, d: Optional[date] = None) -> str:
         return s
     if ask_first() and c != "kept":
         return "off"
-    if not ev.get("variants") or ev.get("category") == "anime":
-        return "decorations"                  # anime events decorate by default; "full" is offered
+    if ev.get("dynamic"):
+        return "decorations"                  # a show's day decorates by default; its colours are offered
     return "full" if user_theme_id in ("", "raiko_night") else "decorations"
 
 
@@ -260,10 +260,10 @@ def resolve(user_theme, user_theme_id: str, d: Optional[date] = None):
         return user_theme, ev, "off"
     from ui.theme import Theme
     from ui.themes_catalog import build, event_extra
-    if not ev.get("variants") and not (ev.get("dynamic") and level == "full"):
-        level = "decorations"
-    if ev.get("dynamic") and level == "full":
-        return show_theme(ev, user_theme), ev, "full"
+    if level == "full" and not ev.get("variants"):
+        # no hand-made look: a full theme generated from the event's own colours
+        from core.event_scheme import theme_for
+        return theme_for(ev), ev, "full"
     vid = variant(ev) if ev.get("variants") else ""
     if level == "full":
         t = build(vid)
@@ -291,12 +291,10 @@ def readable_accent(color: str) -> str:
     return "#8b7bff"
 
 
-def show_theme(ev: Dict, user_theme):
-    """A full look coloured from the show's own key colour."""
-    from ui.theme import Theme
-    acc = readable_accent(ev.get("color") or "#8b7bff")
-    return Theme(f"show-{ev['id']}", ev["name"], {"violet": acc, "gold": acc}, dark=True,
-                 extra={**(ev.get("extra") or {}), "event": ev["id"], "event_level": "full"})
+def show_theme(ev: Dict, user_theme=None):
+    """A full look generated from the show's own key colour."""
+    from core.event_scheme import theme_for
+    return theme_for(ev)
 
 
 reload()
