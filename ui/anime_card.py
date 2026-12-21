@@ -220,178 +220,46 @@ class AnimeCard(QFrame):
     # ── Build ─────────────────────────────────────────────────────────────────
 
     def _build_ui(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        # ── Full-bleed cover container ────────────────────────────────────
-        self._cover_w = QWidget()
-        self._cover_w.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
-        self._cover_w.setStyleSheet("background:transparent;")
-        # Ensure the card itself receives hover/click events
-        self._cover_w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-        # Cover image label — fills entire card
-        self.cover_label = QLabel(self._cover_w)
-        self.cover_label.setObjectName("cardCover")
-        self.cover_label.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
-        self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        """The card is painted in one piece (ui/card_paint.py): these parts are
+        light stand-ins with the calls the rest of the card already uses, not
+        widgets - a library page went from ~20 widgets per card to ~1, so theme
+        switches and scrolling have far less to restyle."""
+        from ui.card_paint import VBox, VPixmap, VProgress, VText
+        self._cover_w = VBox(self)
+        self.cover_label = VPixmap(self)
         self._set_placeholder()
-
-        # ── Top gradient — badge contrast ──────────────────────────────
-        self._top_grad = QWidget(self._cover_w)
-        self._top_grad.setFixedSize(self.CARD_WIDTH, 64)
-        self._top_grad.move(0, 0)
-        self._top_grad.setStyleSheet(
-            "background:qlineargradient("
-            "x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 rgba(0,0,0,0.88),"
-            "stop:0.55 rgba(0,0,0,0.45),"
-            "stop:1 rgba(0,0,0,0.0));"
-        )
-        self._top_grad.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-        # ── Bottom gradient — info overlay ─────────────────────────────
-        self._bot_grad = QWidget(self._cover_w)
-        self._bot_grad.setFixedSize(self.CARD_WIDTH, 130)
-        self._bot_grad.move(0, self.CARD_HEIGHT - 130)
-        self._bot_grad.setStyleSheet(
-            "background:qlineargradient("
-            "x1:0,y1:0,x2:0,y2:1,"
-            "stop:0 rgba(0,0,0,0.0),"
-            "stop:0.3 rgba(0,0,0,0.6),"
-            "stop:1 rgba(0,0,0,0.97));"
-        )
-        self._bot_grad.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-
-        # ── TOP BADGES ─────────────────────────────────────────────────
-
-        # Score badge — top-left
-        self.score_badge_lbl = QLabel(self._cover_w)
-        self.score_badge_lbl.setObjectName("coverScoreBadge")
+        self._top_grad = VBox(self)
+        self._bot_grad = VBox(self)
+        self.score_badge_lbl = VText(self, "coverScoreBadge")
         self.score_badge_lbl.setVisible(False)
         self.score_badge_lbl.move(8, 8)
-
-        # Behind badge — top-left (replaces score)
-        self.behind_badge_lbl = QLabel(self._cover_w)
-        self.behind_badge_lbl.setObjectName("coverBehindBadge")
+        self.behind_badge_lbl = VText(self, "coverBehindBadge")
         self.behind_badge_lbl.setVisible(False)
         self.behind_badge_lbl.move(8, 8)
-
-        # New-season ribbon — top-left, under any other badge
-        self.new_season_badge = _ClickBadge(self._cover_w)
-        self.new_season_badge.setObjectName("coverNewSeasonBadge")
-        # Inline so the cover's blanket "background:transparent" can't win.
+        self.new_season_badge = VText(self, "coverNewSeasonBadge")
         self.new_season_badge.setStyleSheet(
-            "QLabel{background-color:rgba(40,28,4,0.94);color:#fbbf24;"
-            "border:1px solid rgba(251,191,36,0.60);border-radius:5px;"
-            "font-size:10px;font-weight:800;padding:3px 2px;}"
-            "QLabel:hover{background-color:rgba(74,52,8,0.97);}"
-        )
-        self.new_season_badge.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            "background-color:rgba(40,28,4,0.94);color:#fbbf24;border:1px solid rgba(251,191,36,0.60);"
+            "border-radius:5px;font-size:10px;font-weight:800;padding:3px 2px;")
         self.new_season_badge.setVisible(False)
-        # Bound method, not a lambda: a lambda closing over `self` keeps
-        # discarded cards alive (and they then surface as stray windows).
-        self.new_season_badge.clicked.connect(self._emit_new_season_clicked)
-
-        # Ep count badge — top-right
-        self.ep_cover_badge = QLabel(self._cover_w)
-        self.ep_cover_badge.setObjectName("coverEpBadge")
+        self.ep_cover_badge = VText(self, "coverEpBadge")
         self.ep_cover_badge.setVisible(False)
-        self.ep_cover_badge.move(0, 8)   # x set in update_data
-
-        # ── BOTTOM INFO OVERLAY ────────────────────────────────────────
-
-        self._info_w = QWidget(self._cover_w)
-        self._info_w.setFixedWidth(self.CARD_WIDTH)
-        self._info_w.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._info_w.setStyleSheet("background:transparent;")
-
-        info_lay = QVBoxLayout(self._info_w)
-        info_lay.setContentsMargins(12, 2, 12, 10)
-        info_lay.setSpacing(5)
-        info_lay.setAlignment(Qt.AlignmentFlag.AlignLeft)
-
-        # Status badge (AIRING / PLANNED / etc.)
-        self.status_badge = QLabel()
-        f_badge = QFont()
-        f_badge.setPointSize(7)
-        f_badge.setWeight(QFont.Weight.Bold)
-        self.status_badge.setFont(f_badge)
-        self.status_badge.setFixedHeight(18)
-        self.status_badge.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-        self.status_badge.setSizePolicy(
-            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
-        )
-        info_lay.addWidget(self.status_badge, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # Title
-        self.title_label = QLabel()
-        self.title_label.setObjectName("cardTitle")
-        self.title_label.setWordWrap(True)
-        self.title_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.title_label.setStyleSheet(
-            "font-size:12px;font-weight:700;color:#f0f1f5;"
-            "background:transparent;line-height:1.3;"
-        )
-        info_lay.addWidget(self.title_label, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # Episode label
-        self.ep_label = QLabel()
-        self.ep_label.setObjectName("cardEpisode")
-        self.ep_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.ep_label.setStyleSheet(
-            "font-size:10px;color:#c0c4d6;background:transparent;"
-        )
-        info_lay.addWidget(self.ep_label, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # Countdown
-        self.countdown_label = QLabel()
-        self.countdown_label.setObjectName("cardCountdown")
-        self.countdown_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        self.countdown_label.setStyleSheet(
-            "font-size:10px;font-weight:600;color:#34d399;"
-            "background:transparent;"
-        )
-        info_lay.addWidget(self.countdown_label, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # Progress bar — flush at bottom of info area
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedHeight(3)
-        self.progress_bar.setTextVisible(False)
+        self.ep_cover_badge.move(0, 8)
+        self._info_w = VBox(self)
+        self.status_badge = VText(self)
+        self.title_label = VText(self, "cardTitle")
+        self.title_label.setStyleSheet("font-size:12px;font-weight:700;color:#f0f1f5;")
+        self.ep_label = VText(self, "cardEpisode")
+        self.ep_label.setStyleSheet("font-size:10px;color:#c0c4d6;")
+        self.countdown_label = VText(self, "cardCountdown")
+        self.countdown_label.setStyleSheet("font-size:10px;font-weight:600;color:#34d399;")
+        self.progress_bar = VProgress(self)
         self.progress_bar.setStyleSheet(
-            "QProgressBar{background:rgba(255,255,255,0.12);"
-            "border:none;border-radius:0;}"
-            "QProgressBar::chunk{background:#7c6af7;border-radius:0;}"
-        )
-        info_lay.addSpacing(6)
-        info_lay.addWidget(self.progress_bar)
-
-        # Position info overlay at bottom of card
-        self._info_w.adjustSize()
-        self._info_w.move(0, self.CARD_HEIGHT - self._info_w.height())
-
-        # Raise everything above gradients
-        self._top_grad.raise_()
-        self._bot_grad.raise_()
-        self.score_badge_lbl.raise_()
-        self.behind_badge_lbl.raise_()
-        self.ep_cover_badge.raise_()
-        self.new_season_badge.raise_()
-        self._info_w.raise_()
-
-        root.addWidget(self._cover_w)
+            "QProgressBar{background:rgba(255,255,255,0.12);border:none;}"
+            "QProgressBar::chunk{background:#7c6af7;}")
 
         # Hover quick action: mark the next episode watched
         self._quick = None
-        # The ✓ button and the rating bar are made on first hover: most cards are
-        # never hovered, and every widget alive makes theme switches slower.
+        # The ✓ button and the rating bar are real widgets, made on first hover.
         self._quick_btn_w = None
         self._quick_tip = ""
 
@@ -400,11 +268,7 @@ class AnimeCard(QFrame):
         self._rate_ep = None                 # ("anime", n) | ("tv", s, e) while inviting an episode rating
         self._rate_ep_timer = None
 
-        # Border overlay — parented to _cover_w so it sits above the cover image
-        self._border_overlay = _BorderOverlay(self._cover_w)
-        self._border_overlay.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
-        self._border_overlay.move(0, 0)
-        self._border_overlay.raise_()
+        self._border_overlay = VBox(self)    # drawn by paint_card's border pass
 
     @property
     def quick_btn(self):
@@ -1215,8 +1079,25 @@ class AnimeCard(QFrame):
         super().focusOutEvent(event)
 
     def paintEvent(self, event):
-        # Base painting only; border is painted by the overlay widget above cover.
-        super().paintEvent(event)
+        from ui.card_paint import paint_card
+        p = QPainter(self)
+        paint_card(self, p)
+        p.end()
+
+    def event(self, e):
+        from PyQt6.QtCore import QEvent
+        if e.type() == QEvent.Type.ToolTip:                # tooltips of the painted parts
+            from PyQt6.QtWidgets import QToolTip
+            b = self.new_season_badge
+            hit = getattr(b, "_hit", None)
+            tip = b.toolTip() if (b.isVisibleTo(self) and hit is not None and hit.contains(e.pos())) else \
+                self.title_label.toolTip()
+            if tip:
+                QToolTip.showText(e.globalPos(), tip, self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(e)
 
     def _emit_new_season_clicked(self):
         self.new_season_clicked.emit(self.anime_id)
@@ -1239,6 +1120,12 @@ class AnimeCard(QFrame):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            b = self.new_season_badge                       # the painted "new season" ribbon is a button
+            hit = getattr(b, "_hit", None)
+            if b.isVisibleTo(self) and hit is not None and hit.contains(event.position().toPoint()):
+                self._emit_new_season_clicked()
+                event.accept()
+                return
             self.clicked.emit(self.anime_id)
         super().mousePressEvent(event)
 
