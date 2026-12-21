@@ -583,6 +583,9 @@ def draw_rai(p: QPainter, r: QRectF, t: float, outfit: str = "", still: bool = F
         draw_santa_hat(p, cx + rad * 0.15, cy - rad * 0.75, rad * 1.5, 0 if still else math.sin(t * 1.5) * 4)
     elif outfit == "party":
         draw_party_hat(p, cx + rad * 0.1, cy - rad * 0.8, rad * 1.0, 0 if still else math.sin(t * 2) * 5)
+    elif outfit in ("flower", "straw", "bowtie", "lantern"):
+        from ui.decor_events import draw_outfit
+        draw_outfit(p, outfit, cx, cy, rad, t, still)
     elif outfit == "witch":
         p.save()
         p.translate(cx, cy - rad * 0.8)
@@ -650,6 +653,17 @@ def draw_hero(p: QPainter, r: QRectF, t: float, event_id: str, pix: Optional[lis
     if pix:
         draw_portraits(p, r, t, pix, color or "#8b7bff")
         return
+    from ui.decor_events import CENTREPIECES
+    if event_id in CENTREPIECES:                      # catalog events' own animations
+        CENTREPIECES[event_id](p, r, t)
+        return
+    if event_id in ("christmas", "tree"):
+        draw_tree(p, r, t)
+        return
+    if event_id == "pumpkin":
+        event_id = "halloween"
+    if event_id == "fireworks":
+        event_id = "new_year"
     if event_id == "christmas":
         draw_tree(p, r, t)
     elif event_id == "halloween":

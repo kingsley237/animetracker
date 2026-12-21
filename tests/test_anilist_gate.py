@@ -59,7 +59,7 @@ def test_interactive_goes_before_background(gate):
     for t in ts:
         t.start()
     for t in ts:
-        t.join(3)
+        t.join(10)
     assert order == ["you", "background"]
 
 

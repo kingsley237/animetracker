@@ -179,7 +179,8 @@ class AddButton(QPushButton):
         p.setFont(f)
         p.setPen(QColor("#f0f1f5"))
         p.drawText(QRectF(tx, r.top() + 9, r.width() - tx - 40, 20),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, info["title"])
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   __import__("core.event_words", fromlist=["word"]).word("add", info["title"]))
         f2 = QFont(self.font())
         f2.setPointSizeF(8.5)
         p.setFont(f2)

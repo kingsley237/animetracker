@@ -374,7 +374,17 @@ class AppearancePage(QWidget):
                 f" – {end.strftime('%b')} {end.day}" if end != start else "")
                     + ("  ·  on now" if on_now else "")
                     + ("  ·  off unless you switch it on" if ev.get("default") == "off" else ""))
-            name = QLabel(f"{ev['emoji']}  <b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
+            from core.event_art import icon_path
+            ip = icon_path(ev.get("icon") or "")
+            if ip:
+                from PyQt6.QtGui import QIcon
+                ic = QLabel()
+                ic.setPixmap(QIcon(str(ip)).pixmap(22, 22))
+                ic.setFixedSize(24, 24)
+                h.addWidget(ic)
+                name = QLabel(f"<b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
+            else:
+                name = QLabel(f"{ev['emoji']}  <b>{ev['name']}</b>  <span style='color:#8c93ad'>{when}</span>")
             name.setObjectName("settingsValueText")
             h.addWidget(name, 1)
             lvl = QComboBox()
@@ -395,11 +405,12 @@ class AppearancePage(QWidget):
             pv = QPushButton("Preview")
             pv.setObjectName("secondaryBtn")
             pv.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            pv.clicked.connect(lambda _=False, c=look: self.preview_requested.emit(c.currentData(), ""))
+            pv.clicked.connect(lambda _=False, c=look, e=ev: self.preview_requested.emit(
+                c.currentData() if e["variants"] else f"event:{e['id']}", ""))
+            pv.setToolTip("See this event's full theme")
             h.addWidget(pv)
             if not ev["variants"]:          # hide only once parented: never flashes as its own window
-                look.hide()
-                pv.hide()
+                look.hide()                 # (one generated look - Preview still shows it)
             lay.addWidget(fr)
             self.event_rows[ev["id"]] = (lvl, look)
         for live in events.LIVE:

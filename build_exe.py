@@ -166,6 +166,7 @@ def build(version: str):
         # imageio-ffmpeg ships the ffmpeg.exe used for MP3 / 1080p merges.
         "--collect-submodules=yt_dlp",
         "--collect-all=imageio_ffmpeg",
+        "--collect-all=materialyoucolor",   # event themes: colour scheme engine (has a compiled part)
 
         # ── Collect only what is actually needed ───────────────────────────
         # Do NOT use --collect-all=PyQt6 — it bundles the entire Qt suite.

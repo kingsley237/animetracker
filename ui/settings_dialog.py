@@ -612,7 +612,10 @@ class SettingsDialog(QDialog):
             "Your library database is stored locally on this machine.",
             "Cover art remains the property of its respective copyright holders.",
             "Animated emoji: Noto Emoji Animation by Google, licensed CC BY 4.0.",
-            "Theme fonts (Quicksand, Orbitron, Fraunces, VT323) under the SIL Open Font License.",
+            "Theme fonts (Quicksand, Orbitron, Fraunces, VT323, Bangers, Cinzel, Pacifico) under the "
+            "SIL Open Font License.",
+            "Event icons: Fluent Emoji by Microsoft (MIT License), via the Iconify API.",
+            "Event colour schemes: Material Color Utilities by Google (Apache License 2.0).",
         ]:
             al.addWidget(self._body_text(text))
 

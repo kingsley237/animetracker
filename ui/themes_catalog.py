@@ -166,7 +166,18 @@ def _def(tid: str):
     return _DEFS.get(tid) or _EVENT_DEFS.get(tid)
 
 
+def _event_of(tid: str):
+    if not str(tid).startswith("event:"):
+        return None
+    from core import events
+    return events.BY_ID.get(str(tid).split(":", 1)[1])
+
+
 def info(tid: str) -> Dict:
+    ev = _event_of(tid)
+    if ev is not None:                       # a generated event theme
+        return {"id": tid, "name": ev["name"], "tagline": ev.get("tagline") or ev.get("line") or "",
+                "dark": True, "event": True}
     d = _def(tid) or _DEFS["raiko_night"]
     return {"id": tid if _def(tid) else "raiko_night", "name": d["name"], "tagline": d["tagline"],
             "dark": d["dark"], "event": tid in _EVENT_DEFS}
@@ -174,6 +185,10 @@ def info(tid: str) -> Dict:
 
 def build(tid: str, accent: str = "") -> Theme:
     """The Theme for an id (+ optional accent replacing the main accent)."""
+    ev = _event_of(tid)
+    if ev is not None:
+        from core.event_scheme import theme_for
+        return theme_for(ev)
     if not _def(tid):
         tid = "raiko_night"
     d = _def(tid)

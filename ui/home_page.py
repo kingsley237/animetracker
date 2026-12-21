@@ -1301,6 +1301,7 @@ class HomePage(QWidget):
         return t if len(t) < 190 else t[:185].rsplit(" ", 1)[0] + "…"
 
     _logo_wait: set = set()
+    _art_wait: set = set()
 
     def _with_identity(self, sl: Dict, row: Optional[Dict]) -> Dict:
         """The title's own look: its official logo instead of plain text, and its
@@ -1434,13 +1435,29 @@ class HomePage(QWidget):
             img = (raw.get("bannerImage") or first.get("poster_url")) if first["media_type"] == "anime" else \
                 (tmdb.image_url(raw.get("backdrop_path"), "w1280") or first.get("poster_url"))
         what = "anime" if ev.get("category") == "anime" else "picks"
-        head = {"kind": "event", "key": f"ev-{ev['id']}", "event": ev["id"].split("_")[0]
-                if ev["id"].startswith("season") else ev["id"], "badge": ev["greeting"].upper(), "media": "event",
+        head = {"kind": "event", "key": f"ev-{ev['id']}",
+                "event": ev.get("centrepiece") or (ev["id"].split("_")[0] if ev["id"].startswith("season") else ev["id"]),
+                "badge": ev["greeting"].upper(), "media": "event",
                 "title": ev["greeting"] if not picks else
                 (f"{len(picks)} {what} for {ev['name']}" if what == "picks" else "The season's most anticipated"),
                 "img": img, "reason": "", "progress": None,
                 "line": "   ·   ".join(p.get("title") or "" for p in picks[:3]),
                 "blurb": ev.get("tagline") or ""}
+        if ev.get("art"):                               # official art (One Piece Day, Star Wars Day...)
+            from core import event_art
+            art = event_art.cached(ev)
+            if art:
+                if art.get("img"):
+                    head["img"] = art["img"]
+                if art.get("logo"):
+                    head["logo"] = art["logo"]
+                    head["title"] = ev["greeting"]
+            elif ev["id"] not in HomePage._art_wait:
+                HomePage._art_wait.add(ev["id"])
+                w = Worker(event_art.resolve, ev)
+                w.signals.result.connect(lambda _r: getattr(self, "_updates", None) is not None
+                                         and self._render_spotlight(keep=True))
+                run_worker(w)
         if first:
             head["primary"] = self._pick_action(first)
             if len(picks) > 1:
@@ -1578,7 +1595,10 @@ class HomePage(QWidget):
         from core import up_next as un
         un.mark_next(self.db, item)
         from ui.toast import Toast
-        Toast.show(self.window(), f"{item['title']}: {item['label'].split(' · ')[0]} watched.", kind="success")
+        from core.event_words import word
+        what = item['label'].split(' · ')[0]
+        Toast.show(self.window(), f"{item['title']}: " + word("watched", f"{what} watched.", what=what,
+                                                                title=item['title']), kind="success")
         self.changed.emit(item["id"])
         self.load()
 
