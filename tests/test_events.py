@@ -82,7 +82,7 @@ def test_banner_flows_and_coach_mark_once(qapp, monkeypatch):
     pump(20)
     assert events.choice(tm.event) == "kept" and show_coach_mark(win) is None
     win.close()
-    monkeypatch.delenv("RAIKO_DATE")
+    monkeypatch.setenv("RAIKO_DATE", "2026-11-27")             # an ordinary day (not "today": it may be a holiday)
     tm.reapply()
     assert tm.event is None
     pump(20)
